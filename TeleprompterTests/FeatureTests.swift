@@ -1,0 +1,377 @@
+import AVFoundation
+import UIKit
+import XCTest
+@testable import Teleprompter
+
+@MainActor
+final class FeatureTests: XCTestCase {
+    func testStartRequiresVisibleScriptText() {
+        XCTAssertTrue(ScriptMetrics.canStart(ScriptMetrics.sample))
+        XCTAssertTrue(ScriptMetrics.canStart("a"))
+        XCTAssertFalse(ScriptMetrics.canStart(""))
+        XCTAssertFalse(ScriptMetrics.canStart("   \n\t"))
+    }
+
+    func testSampleScriptIsWhatANewLaunchShows() {
+        XCTAssertTrue(ScriptMetrics.canStart(ScriptMetrics.sample))
+        XCTAssertTrue(ScriptMetrics.sample.contains("Look into the lens"))
+    }
+
+    func testLargerTypeAndLongerScriptsTakeMoreScrollRoom() {
+        let small = ScriptPainter(text: ScriptMetrics.sample, fontSize: 40)
+        let large = ScriptPainter(text: ScriptMetrics.sample, fontSize: 120)
+        XCTAssertGreaterThan(large.textHeight, small.textHeight)
+        XCTAssertEqual(large.fontSize, 120)
+
+        let oneLine = ScriptPainter(text: "Hello", fontSize: 48)
+        let manyLines = ScriptPainter(text: String(repeating: "Hello ", count: 400), fontSize: 48)
+        XCTAssertGreaterThan(manyLines.textHeight, oneLine.textHeight)
+    }
+
+    func testTinyTypeDoesNotShrinkBelowAReadableSize() {
+        let painter = ScriptPainter(text: "Hello", fontSize: 1)
+        XCTAssertEqual(painter.fontSize, 24)
+        XCTAssertGreaterThanOrEqual(painter.textHeight, 24)
+    }
+
+    func testBlankScriptStillHasALayout() {
+        let painter = ScriptPainter(text: " \n\t", fontSize: 48)
+        XCTAssertGreaterThanOrEqual(painter.textHeight, 48)
+    }
+
+    func testVideoSizeMatchesTheScreenAndStaysEven() {
+        XCTAssertEqual(
+            ScriptMetrics.outputSize(for: CGSize(width: 390, height: 844)),
+            CGSize(width: 1080, height: 2338)
+        )
+        XCTAssertEqual(
+            ScriptMetrics.outputSize(for: CGSize(width: 400, height: 800)),
+            CGSize(width: 1080, height: 2160)
+        )
+        XCTAssertEqual(
+            ScriptMetrics.outputSize(for: .zero),
+            CGSize(width: 1080, height: 1920)
+        )
+        let size = ScriptMetrics.outputSize(for: CGSize(width: 390, height: 844))
+        XCTAssertEqual(Int(size.width) % 2, 0)
+        XCTAssertEqual(Int(size.height) % 2, 0)
+    }
+
+    func testScrollLimitMatchesTheDrawnScript() {
+        let stage = StageController()
+        stage.prepare(script: ScriptMetrics.sample, fontSize: 80, speed: 130)
+        stage.setScroll(999_999)
+        let painter = ScriptPainter(text: ScriptMetrics.sample, fontSize: 80)
+        XCTAssertEqual(stage.scroll, painter.textHeight)
+    }
+
+    func testPlayingMovesAtTheChosenSpeedAndStopsAtTheEnd() {
+        let stage = StageController()
+        stage.prepare(script: String(repeating: "Read this line. ", count: 80), fontSize: 48, speed: 100)
+        stage.setScroll(999_999)
+        XCTAssertGreaterThan(stage.scroll, 250, "The script is too short to prove speed and the ending.")
+        let end = stage.scroll
+
+        stage.setScroll(0)
+        stage.isPlaying = true
+        stage.tick(dt: 1)
+        XCTAssertEqual(stage.scroll, 100)
+        XCTAssertTrue(stage.isPlaying)
+
+        stage.setSpeed(40)
+        stage.tick(dt: 0.5)
+        XCTAssertEqual(stage.scroll, 120)
+
+        stage.isPlaying = false
+        stage.tick(dt: 1)
+        XCTAssertEqual(stage.scroll, 120)
+
+        stage.isPlaying = true
+        stage.setScroll(end - 10)
+        stage.setSpeed(100)
+        stage.tick(dt: 1)
+        XCTAssertEqual(stage.scroll, end)
+        XCTAssertFalse(stage.isPlaying)
+    }
+
+    func testScrollCannotMoveBeforeTheStart() {
+        let stage = StageController()
+        stage.prepare(script: ScriptMetrics.sample, fontSize: 80, speed: 130)
+        stage.setScroll(-40)
+        XCTAssertEqual(stage.scroll, 0)
+    }
+
+    func testANormalFrameAdvancesAndAHitchDoesNot() {
+        XCTAssertTrue(ScrollClock.shouldAdvance(dt: 1.0 / 30.0))
+        XCTAssertTrue(ScrollClock.shouldAdvance(dt: 0.249))
+        XCTAssertFalse(ScrollClock.shouldAdvance(dt: 0))
+        XCTAssertFalse(ScrollClock.shouldAdvance(dt: -0.1))
+        XCTAssertFalse(ScrollClock.shouldAdvance(dt: 0.25))
+        XCTAssertFalse(ScrollClock.shouldAdvance(dt: 2))
+    }
+
+    func testDraggingUpMovesForwardAndKeepsTheGrabPoint() {
+        var scrub = ScriptScrub()
+        let grabbed = scrub.changed(scroll: 200, translationY: -39, viewWidth: 390)
+        XCTAssertEqual(grabbed, 308)
+        XCTAssertTrue(scrub.didDrag)
+
+        let further = scrub.changed(scroll: 0, translationY: -78, viewWidth: 390)
+        XCTAssertEqual(further, 416, "A second move still uses the original grab point, not the latest scroll.")
+
+        let back = scrub.changed(scroll: 416, translationY: 39, viewWidth: 390)
+        XCTAssertEqual(back, 92)
+    }
+
+    func testDraggingWithAnUnknownWidthStillMoves() {
+        let moved = ScriptScroll.dragged(start: 0, translationY: -10.8, viewWidth: 0)
+        XCTAssertEqual(moved, 11_664)
+    }
+
+    func testReleasingTheDragStartsANewGrab() {
+        var scrub = ScriptScrub()
+        _ = scrub.changed(scroll: 50, translationY: -10, viewWidth: 390)
+        scrub.reset()
+        XCTAssertFalse(scrub.didDrag)
+        let next = scrub.changed(scroll: 10, translationY: 0, viewWidth: 390)
+        XCTAssertEqual(next, 10)
+    }
+
+    func testOverlayShowsTheGuideAndTheScript() {
+        let bare = ScriptOverlayView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let guideOnly = opaquePixelCount(drawing: bare)
+        XCTAssertGreaterThan(guideOnly, 50, "The reading guide line was not drawn.")
+
+        let withScript = ScriptOverlayView(frame: bare.frame)
+        withScript.painter = ScriptPainter(text: ScriptMetrics.sample, fontSize: 72)
+        let withWords = opaquePixelCount(drawing: withScript)
+        XCTAssertGreaterThan(withWords, guideOnly, "The script was not drawn over the guide.")
+        XCTAssertFalse(withScript.isUserInteractionEnabled)
+    }
+
+    func testCountdownIsThreeTwoOne() {
+        XCTAssertEqual(RecordingCountdown.steps, [3, 2, 1])
+        XCTAssertEqual(RecordingCountdown.stepMilliseconds, 700)
+    }
+
+    func testRecordButtonChoices() {
+        XCTAssertEqual(decision(recording: true, countdown: false, ready: false, unlocked: false, used: false), .stopOrCancel)
+        XCTAssertEqual(decision(recording: false, countdown: true, ready: true, unlocked: true, used: true), .stopOrCancel)
+        XCTAssertEqual(decision(recording: false, countdown: false, ready: false, unlocked: true, used: true), .waitForEntitlement)
+        XCTAssertEqual(decision(recording: false, countdown: false, ready: true, unlocked: false, used: false), .startCountdown)
+        XCTAssertEqual(decision(recording: false, countdown: false, ready: true, unlocked: true, used: true), .startCountdown)
+        XCTAssertEqual(decision(recording: false, countdown: false, ready: true, unlocked: false, used: true), .showPaywall)
+    }
+
+    func testRecordBeforeTheCameraIsReadyDoesNotStart() async {
+        let recorder = CameraRecorder()
+        recorder.startRecording()
+        let finished = await until(timeout: 2) {
+            recorder.errorMessage == "The camera isn't ready." && recorder.isRecording == false
+        }
+        XCTAssertTrue(finished)
+        XCTAssertNil(recorder.finishedURL)
+        XCTAssertNil(recorder.startedAt)
+    }
+
+    func testAFinishedRecordingBecomesPlayback() async {
+        let recorder = CameraRecorder()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("teleprompter-test-\(UUID().uuidString).mov")
+        recorder.fileOutput(AVCaptureMovieFileOutput(), didFinishRecordingTo: url, from: [], error: nil)
+        let appeared = await until(timeout: 2) { recorder.finishedURL == url }
+        XCTAssertTrue(appeared)
+        XCTAssertFalse(recorder.isRecording)
+        XCTAssertNil(recorder.startedAt)
+    }
+
+    func testAFailedRecordingDoesNotBecomePlayback() async {
+        let recorder = CameraRecorder()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("teleprompter-failed-\(UUID().uuidString).mov")
+        let error = NSError(domain: AVFoundationErrorDomain, code: AVError.sessionNotRunning.rawValue)
+        recorder.fileOutput(AVCaptureMovieFileOutput(), didFinishRecordingTo: url, from: [], error: error)
+        let settled = await until(timeout: 2) { recorder.errorMessage != nil && recorder.isRecording == false }
+        XCTAssertTrue(settled)
+        XCTAssertNil(recorder.finishedURL)
+        XCTAssertFalse(recorder.errorMessage?.isEmpty ?? true)
+        XCTAssertEqual(
+            RecordAccess.decision(
+                isRecording: false,
+                isCountingDown: false,
+                entitlementReady: true,
+                isUnlocked: false,
+                hasUsedFreeRecording: false
+            ),
+            .startCountdown,
+            "A recording that never reaches playback must leave the free recording unused."
+        )
+    }
+
+    func testAUsableFileStillReachesPlaybackWhenTheFinishReportsAnError() async {
+        let recorder = CameraRecorder()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("teleprompter-usable-\(UUID().uuidString).mov")
+        let error = NSError(
+            domain: AVFoundationErrorDomain,
+            code: AVError.sessionNotRunning.rawValue,
+            userInfo: [AVErrorRecordingSuccessfullyFinishedKey: true]
+        )
+        recorder.fileOutput(AVCaptureMovieFileOutput(), didFinishRecordingTo: url, from: [], error: error)
+        let appeared = await until(timeout: 2) { recorder.finishedURL == url }
+        XCTAssertTrue(appeared)
+    }
+
+    func testRecordingOnAFrontCameraProducesAPlayableFile() async throws {
+        guard AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil else {
+            throw XCTSkip("This simulator has no front camera, so a live recording cannot be produced here.")
+        }
+        let video = AVCaptureDevice.authorizationStatus(for: .video)
+        if video == .notDetermined {
+            let granted = await withCheckedContinuation { continuation in
+                AVCaptureDevice.requestAccess(for: .video) { continuation.resume(returning: $0) }
+            }
+            guard granted else {
+                XCTFail("Camera access was denied, so recording cannot be tested.")
+                return
+            }
+        } else if video != .authorized {
+            XCTFail("Camera access is \(video). Recording cannot start.")
+            return
+        }
+
+        let recorder = CameraRecorder()
+        recorder.start()
+        let ready = await until(timeout: 8) { recorder.gate == .ready || recorder.gate == .denied || recorder.gate == .missing }
+        XCTAssertTrue(ready)
+        XCTAssertEqual(recorder.gate, .ready)
+        recorder.startRecording()
+        let rolling = await until(timeout: 3) { recorder.isRecording && recorder.errorMessage == nil }
+        XCTAssertTrue(rolling, recorder.errorMessage ?? "Recording did not start.")
+        try await Task.sleep(for: .milliseconds(700))
+        recorder.stopRecording()
+        let stopped = await until(timeout: 5) { recorder.finishedURL != nil }
+        XCTAssertTrue(stopped, recorder.errorMessage ?? "The recording did not finish.")
+        let url = try XCTUnwrap(recorder.finishedURL)
+        let asset = AVURLAsset(url: url)
+        let duration = try await asset.load(.duration)
+        XCTAssertGreaterThan(duration.seconds, 0.2)
+        recorder.stop()
+    }
+
+    func testPurchaseCopyKeepsPricesOutUntilStoreKitSendsThem() {
+        XCTAssertEqual(PurchaseCopy.unlockTitle(price: nil), "Unlock, one-time purchase")
+        XCTAssertEqual(PurchaseCopy.unlockTitle(price: "$4.99"), "Unlock for $4.99, one-time purchase")
+        XCTAssertEqual(PurchaseCopy.monthlyTitle(price: nil), "Teleprompter Monthly, renews automatically")
+        XCTAssertEqual(PurchaseCopy.monthlyTitle(price: "$0.99"), "Teleprompter Monthly · $0.99 a month, renews automatically")
+        XCTAssertTrue(PurchaseCopy.unlockTitle(price: "$4.99").contains("one-time purchase"))
+        XCTAssertTrue(PurchaseCopy.monthlyTitle(price: "$0.99").contains("renews automatically"))
+        XCTAssertFalse(PurchaseCopy.unlockTitle(price: nil).contains("$"))
+        XCTAssertFalse(PurchaseCopy.monthlyTitle(price: nil).contains("$"))
+        XCTAssertTrue(PurchaseCopy.subscriptionTerms.contains("within 24 hours"))
+        XCTAssertTrue(PurchaseCopy.subscriptionTerms.contains("Apple Account"))
+        XCTAssertTrue(PurchaseCopy.sameAccess.contains("both unlock recording"))
+        XCTAssertTrue(PurchaseCopy.sameAccess.contains("one-time purchase"))
+        XCTAssertTrue(PurchaseCopy.sameAccess.contains("renews automatically"))
+        XCTAssertTrue(PurchaseCopy.unlockDoesNotCancel.contains("does not auto-cancel"))
+        XCTAssertTrue(PurchaseCopy.unlockDoesNotCancel.contains("no refund"))
+        XCTAssertTrue(PurchaseCopy.unlockDoesNotCancel.contains("your subscriptions"))
+        XCTAssertTrue(PurchaseCopy.beforeYouRecord.contains("as many times as you want"))
+        XCTAssertTrue(PurchaseCopy.beforeYouRecord.contains("first finished recording is free to save"))
+        XCTAssertTrue(PurchaseCopy.beforeYouRecord.contains("After that recording"))
+        XCTAssertFalse(PurchaseCopy.beforeYouRecord.contains("next time you tap Record"))
+        XCTAssertTrue(PurchaseCopy.beforeYouRecord.contains("Unlock"))
+        XCTAssertTrue(PurchaseCopy.beforeYouRecord.contains("Teleprompter Monthly"))
+        XCTAssertTrue(PurchaseCopy.afterTheFreeRecording.contains("free recording has been used"))
+        XCTAssertTrue(PurchaseCopy.afterTheFreeRecording.contains("red Record button"))
+        XCTAssertFalse(PurchaseCopy.afterTheFreeRecording.contains("free to save"))
+        XCTAssertTrue(PurchaseCopy.afterTheFreeRecording.contains("Unlock"))
+        XCTAssertTrue(PurchaseCopy.afterTheFreeRecording.contains("Teleprompter Monthly"))
+        XCTAssertTrue(PurchaseCopy.saveTheFreeRecording.contains("Save to Photos"))
+        XCTAssertTrue(PurchaseCopy.saveTheFreeRecording.contains("Share"))
+        XCTAssertTrue(PurchaseCopy.saveTheFreeRecording.contains("Record again returns to the prompter"))
+        XCTAssertTrue(PurchaseCopy.saveTheFreeRecording.contains("red Record button"))
+        XCTAssertFalse(PurchaseCopy.saveTheFreeRecording.contains("next time you tap Record"))
+        XCTAssertTrue(PurchaseCopy.saveTheFreeRecording.contains("Unlock"))
+        XCTAssertTrue(PurchaseCopy.saveTheFreeRecording.contains("Teleprompter Monthly"))
+        XCTAssertEqual(PurchaseCopy.editorNotice(entitlementReady: false, isUnlocked: false, hasUsedFreeRecording: false), .none)
+        XCTAssertEqual(PurchaseCopy.editorNotice(entitlementReady: true, isUnlocked: true, hasUsedFreeRecording: false), .none)
+        XCTAssertEqual(PurchaseCopy.editorNotice(entitlementReady: true, isUnlocked: true, hasUsedFreeRecording: true), .none)
+        XCTAssertEqual(PurchaseCopy.editorNotice(entitlementReady: true, isUnlocked: false, hasUsedFreeRecording: false), .beforeFreeRecording)
+        XCTAssertEqual(PurchaseCopy.editorNotice(entitlementReady: true, isUnlocked: false, hasUsedFreeRecording: true), .freeRecordingUsed)
+        let combined = [
+            PurchaseCopy.sameAccess,
+            PurchaseCopy.unlockDoesNotCancel,
+            PurchaseCopy.subscriptionTerms,
+            PurchaseCopy.beforeYouRecord,
+            PurchaseCopy.afterTheFreeRecording,
+            PurchaseCopy.saveTheFreeRecording,
+        ].joined(separator: " ")
+        XCTAssertFalse(combined.lowercased().contains("free trial"))
+        XCTAssertFalse(combined.lowercased().contains("only way"))
+        XCTAssertFalse(PurchaseCopy.subscriptionTerms.contains("$"))
+        XCTAssertFalse(PurchaseCopy.beforeYouRecord.contains("$"))
+        XCTAssertFalse(PurchaseCopy.afterTheFreeRecording.contains("$"))
+        XCTAssertFalse(PurchaseCopy.saveTheFreeRecording.contains("$"))
+    }
+
+    func testFreeThenPaidTermsRequireAcknowledgement() {
+        XCTAssertFalse(PurchaseCopy.shouldAcknowledgeTerms(entitlementReady: false, isUnlocked: false, hasAcknowledged: false))
+        XCTAssertFalse(PurchaseCopy.shouldAcknowledgeTerms(entitlementReady: true, isUnlocked: true, hasAcknowledged: false))
+        XCTAssertFalse(PurchaseCopy.shouldAcknowledgeTerms(entitlementReady: true, isUnlocked: false, hasAcknowledged: true))
+        XCTAssertTrue(PurchaseCopy.shouldAcknowledgeTerms(entitlementReady: true, isUnlocked: false, hasAcknowledged: false))
+        XCTAssertEqual(PurchaseCopy.acknowledgementCopy(hasUsedFreeRecording: false), PurchaseCopy.beforeYouRecord)
+        XCTAssertEqual(PurchaseCopy.acknowledgementCopy(hasUsedFreeRecording: true), PurchaseCopy.afterTheFreeRecording)
+        XCTAssertFalse(PurchaseCopy.acknowledgementCopy(hasUsedFreeRecording: false).lowercased().contains("free trial"))
+        XCTAssertFalse(PurchaseCopy.acknowledgementCopy(hasUsedFreeRecording: true).contains("free to save"))
+    }
+
+    func testEntitlementRule() {
+        XCTAssertEqual(RecordingEntitlement.resolve(hasUnlock: false, hasMonthly: false), .none)
+        XCTAssertEqual(RecordingEntitlement.resolve(hasUnlock: false, hasMonthly: true), .monthly)
+        XCTAssertEqual(RecordingEntitlement.resolve(hasUnlock: true, hasMonthly: false), .unlock)
+        XCTAssertEqual(RecordingEntitlement.resolve(hasUnlock: true, hasMonthly: true), .both)
+    }
+
+    private func decision(
+        recording: Bool,
+        countdown: Bool,
+        ready: Bool,
+        unlocked: Bool,
+        used: Bool
+    ) -> RecordTap {
+        RecordAccess.decision(
+            isRecording: recording,
+            isCountingDown: countdown,
+            entitlementReady: ready,
+            isUnlocked: unlocked,
+            hasUsedFreeRecording: used
+        )
+    }
+
+    private func opaquePixelCount(drawing view: ScriptOverlayView) -> Int {
+        UIGraphicsBeginImageContextWithOptions(view.bounds.size, false, 1)
+        view.draw(view.bounds)
+        let image = UIGraphicsGetImageFromCurrentImageContext()
+        UIGraphicsEndImageContext()
+        guard let cgImage = image?.cgImage,
+              let data = cgImage.dataProvider?.data,
+              let bytes = CFDataGetBytePtr(data) else {
+            return 0
+        }
+        var count = 0
+        let length = CFDataGetLength(data)
+        var index = 3
+        while index < length {
+            if bytes[index] > 20 { count += 1 }
+            index += 4
+        }
+        return count
+    }
+
+    private func until(timeout: TimeInterval, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+}

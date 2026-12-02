@@ -1,0 +1,138 @@
+Teleprompter — App Store product page
+Paste these into the version page. Screenshot files are already the required pixel sizes and have no transparency.
+
+Name
+Teleprompter
+
+Version
+1.1
+
+Price and in-app purchases
+Set the app price to Free. The $0.99 price on the app itself charges before a recording, so remove it. Create these in App Store Connect before you submit:
+- Unlock, non-consumable, $4.99, product id com.teleprompter.mvp.unlock
+- Teleprompter Monthly, auto-renewable, $0.99 for 1 month, subscription group Teleprompter, product id com.teleprompter.mvp.monthly
+
+Subtitle (26 of 30)
+Read your script on camera
+
+Promotional text (92 of 170)
+Write a script, press Start, and read it over the front camera. The saved video is just you.
+
+Description
+Teleprompter puts your script on the screen, right by the front camera, so you can look into the lens while you record.
+
+Write the words. Set the size and the speed. Drag the script to move through it. When you record, a short countdown gives you a moment to settle, and the video that saves is only you. The words stay on the glass.
+
+The download is free. You can play the script as many times as you want, and practice stays free. The first finished recording is free to save. Save it to Photos or share it before you close it. Record again returns you to the prompter and does not charge you. After that recording, the red Record button requires a purchase. The choices are Unlock for $4.99, paid once, or Teleprompter Monthly for $0.99 a month. Both unlock recording. Unlock is a single payment. Teleprompter Monthly renews each month unless you cancel at least a day before the period ends. Payment is charged to your Apple Account at confirmation. The account is charged for renewal within 24 hours before the period ends. Manage or cancel in Settings. Buying Unlock does not auto-cancel Teleprompter Monthly, and there is no refund. Cancel Teleprompter Monthly in your subscriptions.
+
+Privacy Policy: https://maxhum-sudo.github.io/teleprompter/privacy.html
+Terms of Use: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+
+• Script editor that keeps your words on the device
+• Scrolling script over the front camera
+• Speed and size you can change while you read
+• Drag to jump ahead
+• Countdown, then record
+• Save to Photos or share
+
+Keywords (92 of 100)
+teleprompter,prompter,script,video,camera,record,speech,cue,read,talking,presenter,voiceover
+
+Category
+Photo & Video
+
+Copyright
+Replace this with the copyright line before you paste it. Placeholder text is rejected.
+Use your legal name, for example: 2026 Your Name
+
+Marketing URL
+Leave this blank until the page is deployed. https://maxhum-sudo.github.io/teleprompter/marketing/ currently returns 404, and a dead marketing URL is rejected.
+After you publish site/marketing/, the URL is https://maxhum-sudo.github.io/teleprompter/marketing/
+
+Support URL
+https://maxhum-sudo.github.io/teleprompter/
+
+Privacy policy URL
+https://maxhum-sudo.github.io/teleprompter/privacy.html
+
+Screenshots to upload
+iphone-6.3 — required, iPhone with Dynamic Island (medium display), 1206 × 2622
+  01-read-on-camera-caption.png
+  02-write-the-script-caption.png
+
+iphone-6.9 — iPhone with Dynamic Island (large display), 1320 × 2868
+  Same two files. Upload these too so the large phones are not scaled from an older size.
+
+Each caption screenshot is a headline, a benefits bar, and an iPhone showing the app.
+  01 — the prompter over the front camera, with the bar: Free first recording, $4.99 one-time unlock, $0.99 per month.
+  02 — the script editor, with the bar: No account, Private, Clean.
+
+The files without “caption” in the name are the bare app screen with no frame, headline, or bar. Use those instead if you want the screen to fill the frame.
+
+The prices in the bar are US prices. If you release in other countries, App Store Connect shows those buyers their local price, so either use the files without “caption” there or localize the screenshots.
+
+This app is iPhone only, so iPad screenshots are not required.
+
+Creative assets
+These are separate from the screenshots. On the version page, add header.png as the product page header and search-results.png as the search results image. Both are PNG with no transparency. The words sit in Apple’s safe area, so they stay visible when the App Store crops the image on iPhone, iPad, and featuring.
+
+People on iOS 27 and iPadOS 27 see these. On earlier systems, search still shows the screenshots.
+
+Product page header — 21:9, 3840 × 1646
+  header.png
+  Read it at the lens.
+  The saved video is just you.
+  Bar: Free first recording, $4.99 one-time unlock, $0.99 per month.
+
+Search results — 3:2, 3840 × 2560
+  search-results.png
+  Read your script on camera.
+  The saved video is just you.
+  Bar: Free first recording, $4.99 one-time unlock, $0.99 per month.
+
+In both, the main iPhone shows the prompter over the front camera. Two more phones sit outside the safe area for wider crops: another person on the prompter, and the script editor.
+
+To redraw the screenshots, header, and search image after a copy change, run AppStore/render_creative.py. It uses the photos in AppStore/creative and the real editor screenshot in AppStore/creative/source.
+
+App Review Information — Notes
+Paste the block below into App Store Connect → the version → App Review Information → Notes. Leave “Sign-in required” off. There is no demo account.
+
+The screen recording is separate. Record it on a physical iPhone running the latest iOS, starting from a cold launch, and attach it in App Review Information. Shot list is under the notes.
+
+---
+The app is a camera teleprompter for people who record themselves on iPhone: creators, students, presenters, and anyone reading a script to camera. The problem it solves is reading a script while looking into the lens. The script scrolls over the front camera, near the lens. The saved video is only the camera image. The words stay on the glass and are not burned into the file.
+
+No login is required. A sample script is already in the editor on first launch. There is no sample file to import. The on-screen title is VidTeleprompter.
+
+1. Launch the app. While recording is locked, a sheet titled Before you record appears over the editor. It says practice can be repeated as many times as you want, the first finished recording is free to save, and that after that recording the red Record button requires a purchase. The choices named are Unlock, paid once, and Teleprompter Monthly, which renews until cancelled. Tap I understand. Dragging the sheet does not dismiss it. The sheet does not appear again after that tap.
+2. The editor is then visible. The title is VidTeleprompter. The text under the title is: Paste your script into the text box below by long pressing. The script scrolls over the front camera while you record. After recording, you can save the video or retake it. The text box contains the sample script.
+3. Allow Camera and Microphone when iOS asks. Camera is required to record. If Microphone is denied, the app still records and shows that the video will be silent.
+4. Edit the script if you want, then tap Start. Start stays off until the script has text. Start also stays off while the acknowledgement sheet is up.
+5. The front camera fills the screen. The script sits near the top, close to the lens.
+6. Before recording, use Speed and Size. Tap Play to scroll, or drag the script to move through it. Dragging pauses the scroll. The curved arrow returns to the start.
+7. Tap the red Record button. A 3-2-1 countdown plays, then recording starts and the script scrolls. Tap the stop square, or Close, to finish. Tapping Record or Close during the countdown cancels it.
+8. Playback appears. Tap Save to Photos and allow adding to Photos, or tap Share. Record again returns to the prompter. Close returns to the editor. Closing without saving discards that take. The script, size, and speed stay on the device.
+
+Purchases use Apple In-App Purchase. There is no account system, server, analytics, advertising, AI service, or third-party SDK. Camera, microphone, saving to Photos, and purchases use Apple frameworks only. The script and settings stay on the device.
+
+Account registration, login, and account deletion: not applicable. The app does not create accounts.
+User-generated content shared with other people: none. There is no feed, profile, or social feature, so there is no reporting or blocking mechanism.
+Paid content and In-App Purchase: the download is free. Practice is free. The first finished recording is free, including save and share. The next tap on Record shows two purchases: Unlock for $4.99, a one-time purchase (com.teleprompter.mvp.unlock), or Teleprompter Monthly for $0.99 a month, which renews automatically (com.teleprompter.mvp.monthly). The renewal terms, the Privacy Policy link, and the Terms of Use link are above those buttons. The sheet does not say the first recording is still free. Restore Purchases is on that sheet. To reach it, record once, stop, return to the prompter, and tap Record again. Use a Sandbox Apple Account to complete a purchase. After the purchase, the sheet closes. Tap Record again to start the next recording. The purchase does not start recording by itself. Plan, on the editor and on the prompter, shows the purchase that is active. If the purchase was Teleprompter Monthly, Plan also offers Unlock and Manage Subscription. Buying Unlock does not auto-cancel the monthly plan, and there is no refund. Cancel Teleprompter Monthly in your subscriptions.
+
+The app functions the same in every region. There is no region-locked feature, content, or remote configuration.
+
+The app is not in a regulated industry and does not include protected third-party material. The only text on first launch is our sample script, plus the acknowledgement sheet.
+---
+
+Screen recording shot list (physical iPhone, latest iOS, start with the app closed):
+1. Launch the app. Tap I understand on the Before you record sheet. Show the editor titled VidTeleprompter, the paste instructions, and the sample script.
+2. Tap Start and allow Camera and Microphone.
+3. Show Speed, Size, Play, and a drag through the script.
+4. Tap Record, let the 3-2-1 countdown finish, read a few lines, then stop.
+5. On playback, tap Save to Photos and allow Photos access, then show the Saved state. Optionally open Share and dismiss it.
+6. Tap Close to return to the editor. The acknowledgement sheet does not return.
+7. Tap Start again and move the script. No purchase appears.
+8. Tap Record. The paywall appears instead of a countdown. The renewal terms, Privacy Policy, and Terms of Use are above the buttons. The buttons offer Unlock for $4.99, one-time purchase (com.teleprompter.mvp.unlock) and Teleprompter Monthly for $0.99 a month, renews automatically (com.teleprompter.mvp.monthly), plus Restore Purchases.
+9. Complete a sandbox purchase. The sheet closes. Tap Record to start the second recording.
+
+Do not include account or content-reporting steps. Those features are not in the app. Include the acknowledgement and the paywall steps above.

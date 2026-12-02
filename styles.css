@@ -120,3 +120,31 @@ footer {
 }
 
 footer a { color: var(--muted); }
+
+.phones {
+  display: flex;
+  justify-content: center;
+  gap: 0.85rem;
+  margin: 1.75rem 0 0.25rem;
+}
+
+.phones img {
+  width: min(46%, 220px);
+  height: auto;
+  border-radius: 28px;
+  border: 1px solid var(--line);
+}
+
+.steps {
+  margin: 0.4rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  margin-top: 0.85rem;
+}
+
+.steps strong {
+  display: block;
+}
