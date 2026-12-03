@@ -4,6 +4,13 @@ import Photos
 import SwiftUI
 
 struct ContentView: View {
+    private enum ActiveSheet: String, Identifiable {
+        case plan
+        case acknowledgement
+
+        var id: String { rawValue }
+    }
+
     @AppStorage("script") private var script = ScriptMetrics.sample
     @AppStorage("fontSize") private var fontSize = 120.0
     @AppStorage("speed") private var speed = ScriptPace.initial
@@ -14,12 +21,59 @@ struct ContentView: View {
     @AppStorage("hasAcknowledgedFreeRecordingTerms") private var hasAcknowledgedFreeRecordingTerms = false
     @State private var showPlan = false
 
-    private var canStart: Bool {
-        ScriptMetrics.canStart(script)
+    static func canStartStage(
+        script: String,
+        entitlementReady: Bool,
+        isUnlocked: Bool,
+        hasAcknowledgedTerms: Bool
+    ) -> Bool {
+        guard ScriptMetrics.canStart(script) else { return false }
+        if !hasAcknowledgedTerms && !entitlementReady { return false }
+        return !PurchaseCopy.shouldAcknowledgeTerms(
+            entitlementReady: entitlementReady,
+            isUnlocked: isUnlocked,
+            hasAcknowledged: hasAcknowledgedTerms
+        )
+    }
+
+    private var isStartEnabled: Bool {
+        Self.canStartStage(
+            script: script,
+            entitlementReady: purchases.entitlementReady,
+            isUnlocked: purchases.isUnlocked,
+            hasAcknowledgedTerms: hasAcknowledgedFreeRecordingTerms
+        )
+    }
+
+    private var shouldShowAcknowledgement: Bool {
+        PurchaseCopy.shouldAcknowledgeTerms(
+            entitlementReady: purchases.entitlementReady,
+            isUnlocked: purchases.isUnlocked,
+            hasAcknowledged: hasAcknowledgedFreeRecordingTerms
+        )
+    }
+
+    private var activeSheet: Binding<ActiveSheet?> {
+        Binding(
+            get: {
+                if shouldShowAcknowledgement {
+                    return .acknowledgement
+                }
+                if showPlan {
+                    return .plan
+                }
+                return nil
+            },
+            set: { newValue in
+                if newValue != .plan {
+                    showPlan = false
+                }
+            }
+        )
     }
 
     var body: some View {
-        Group {
+        ZStack {
             if showStage {
                 StageView(
                     script: script,
@@ -32,8 +86,19 @@ struct ContentView: View {
                 editor
             }
         }
-        .sheet(isPresented: $showPlan) {
-            PlanView(store: purchases)
+        .sheet(item: activeSheet) { sheet in
+            switch sheet {
+            case .plan:
+                PlanView(store: purchases)
+            case .acknowledgement:
+                TermsAcknowledgement(
+                    text: PurchaseCopy.acknowledgementCopy(hasUsedFreeRecording: hasUsedFreeRecording)
+                ) {
+                    hasAcknowledgedFreeRecordingTerms = true
+                }
+                .interactiveDismissDisabled(true)
+                .presentationDragIndicator(.hidden)
+            }
         }
         .onAppear(perform: liftSlowSavedSpeed)
     }
@@ -76,11 +141,11 @@ struct ContentView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
-                    .background(canStart ? Color.white : Color.white.opacity(0.28), in: RoundedRectangle(cornerRadius: 14))
+                    .background(isStartEnabled ? Color.white : Color.white.opacity(0.28), in: RoundedRectangle(cornerRadius: 14))
                     .foregroundStyle(.black)
             }
             .buttonStyle(.plain)
-            .disabled(!canStart || showAcknowledgement.wrappedValue)
+            .disabled(!isStartEnabled)
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -92,15 +157,6 @@ struct ContentView: View {
                 Button("Done") { editorFocused = false }
             }
         }
-        .sheet(isPresented: showAcknowledgement) {
-            TermsAcknowledgement(
-                text: PurchaseCopy.acknowledgementCopy(hasUsedFreeRecording: hasUsedFreeRecording)
-            ) {
-                hasAcknowledgedFreeRecordingTerms = true
-            }
-            .interactiveDismissDisabled(true)
-            .presentationDragIndicator(.hidden)
-        }
     }
 
     private var editorInstructions: some View {
@@ -108,19 +164,6 @@ struct ContentView: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var showAcknowledgement: Binding<Bool> {
-        Binding(
-            get: {
-                PurchaseCopy.shouldAcknowledgeTerms(
-                    entitlementReady: purchases.entitlementReady,
-                    isUnlocked: purchases.isUnlocked,
-                    hasAcknowledged: hasAcknowledgedFreeRecordingTerms
-                )
-            },
-            set: { _ in }
-        )
     }
 }
 
@@ -145,11 +188,10 @@ struct StageView: View {
     @State private var viewSize: CGSize = CGSize(width: 390, height: 844)
     @State private var scrub = ScriptScrub()
     @State private var hasDragged = false
-    @State private var lastTick: Date?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        GeometryReader { geo in
+        ZStack {
             ZStack {
                 Color.black
                 CameraPreview(session: camera.session, device: camera.videoDevice)
@@ -157,21 +199,30 @@ struct StageView: View {
                 Color.clear
                     .contentShape(Rectangle())
                     .gesture(dragGesture)
-                if let countdown {
-                    Text("\(countdown)")
-                        .font(.system(size: 128, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.65), radius: 18)
-                }
-                controls
-                if camera.finishedURL != nil {
-                    review
-                }
             }
-            .onAppear { viewSize = geo.size }
-            .onChange(of: geo.size) { _, size in viewSize = size }
+            .ignoresSafeArea()
+
+            if let countdown {
+                Text("\(countdown)")
+                    .font(.system(size: 128, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.65), radius: 18)
+            }
+
+            if camera.finishedURL != nil {
+                review
+            } else {
+                controls
+            }
         }
-        .ignoresSafeArea()
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { viewSize = geo.size }
+                    .onChange(of: geo.size) { _, size in viewSize = size }
+            }
+            .ignoresSafeArea()
+        }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .onAppear {
@@ -181,10 +232,19 @@ struct StageView: View {
         }
         .onDisappear {
             recordGate += 1
+            isResolvingEntitlement = false
             countdownTask?.cancel()
             stage.isPlaying = false
+            stage.stopClock()
             UIApplication.shared.isIdleTimerDisabled = false
             camera.stop()
+        }
+        .onChange(of: stage.isPlaying) { _, playing in
+            if playing {
+                stage.startClock()
+            } else {
+                stage.stopClock()
+            }
         }
         .onChange(of: fontSize) { _, newValue in
             stage.prepare(script: script, fontSize: CGFloat(newValue), speed: appliedSpeed(speed, fontSize: newValue))
@@ -193,9 +253,18 @@ struct StageView: View {
             stage.setSpeed(appliedSpeed(newValue, fontSize: fontSize))
         }
         .onChange(of: scenePhase) { _, phase in
-            guard phase != .active, countdown != nil else { return }
-            countdownTask?.cancel()
-            countdown = nil
+            guard phase != .active else { return }
+            recordGate += 1
+            isResolvingEntitlement = false
+            if countdown != nil {
+                countdownTask?.cancel()
+                countdown = nil
+            }
+        }
+        .onChange(of: camera.isRecording) { wasRecording, isRecording in
+            if wasRecording && !isRecording {
+                stage.isPlaying = false
+            }
         }
         .onChange(of: camera.acceptedStartCount) { _, count in
             guard count > 0 else { return }
@@ -205,23 +274,23 @@ struct StageView: View {
             report(event)
         }
         .onChange(of: camera.finishedURL) { _, url in
+            if url != nil {
+                stage.isPlaying = false
+            }
             var memory = funnelMemory()
             let event = FunnelEvents.noteFinish(succeeded: url != nil, memory: &memory)
             store(memory)
             report(event)
         }
+        .onChange(of: camera.errorMessage) { _, message in
+            if message != nil {
+                stage.isPlaying = false
+            }
+        }
         .sheet(isPresented: $showPaywall) {
             PaywallView(store: purchases) {
                 showPaywall = false
             }
-        }
-        .onReceive(Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()) { date in
-            let previous = lastTick
-            lastTick = date
-            guard stage.isPlaying, let previous else { return }
-            let dt = date.timeIntervalSince(previous)
-            guard ScrollClock.shouldAdvance(dt: dt) else { return }
-            stage.tick(dt: CGFloat(dt))
         }
         .alert(
             "Something went wrong",
@@ -320,8 +389,6 @@ struct StageView: View {
                 .padding(.bottom, 10)
         }
         .foregroundStyle(.white)
-        .padding(.top, 54)
-        .padding(.bottom, 28)
     }
 
     private var controlBar: some View {
@@ -350,6 +417,9 @@ struct StageView: View {
                 }
 
                 Button {
+                    if !stage.isPlaying {
+                        stage.resetIfAtEnd()
+                    }
                     stage.isPlaying.toggle()
                 } label: {
                     Image(systemName: stage.isPlaying ? "pause.fill" : "play.fill")
@@ -463,7 +533,7 @@ struct StageView: View {
         handleRecordTap()
     }
 
-    private func handleRecordTap() {
+    private func handleRecordTap(didRefresh: Bool = false) {
         switch RecordAccess.decision(
             isRecording: camera.isRecording,
             isCountingDown: countdown != nil,
@@ -482,25 +552,36 @@ struct StageView: View {
                 countdown = nil
             }
         case .waitForEntitlement:
-            guard !isResolvingEntitlement else { return }
+            guard !didRefresh, !isResolvingEntitlement else { return }
             isResolvingEntitlement = true
             let gate = recordGate
             Task {
                 await purchases.refreshEntitlements()
-                isResolvingEntitlement = false
                 guard gate == recordGate else { return }
-                handleRecordTap()
+                isResolvingEntitlement = false
+                guard UIApplication.shared.applicationState == .active else { return }
+                handleRecordTap(didRefresh: true)
             }
         case .startCountdown:
             beginCountdown()
         case .showPaywall:
+            if didRefresh {
+                if purchases.isUnlocked {
+                    beginCountdown()
+                } else {
+                    showPaywall = true
+                    report(FunnelEvents.noteRecordTap(.showPaywall))
+                }
+                return
+            }
             guard !isResolvingEntitlement else { return }
             isResolvingEntitlement = true
             let gate = recordGate
             Task {
                 await purchases.refreshEntitlements()
-                isResolvingEntitlement = false
                 guard gate == recordGate else { return }
+                isResolvingEntitlement = false
+                guard UIApplication.shared.applicationState == .active else { return }
                 if purchases.isUnlocked {
                     beginCountdown()
                 } else {
@@ -538,6 +619,7 @@ struct StageView: View {
             }
             countdown = nil
             guard UIApplication.shared.applicationState == .active else { return }
+            stage.resetIfAtEnd()
             stage.isPlaying = true
             camera.startRecording()
         }
@@ -555,23 +637,23 @@ private struct CameraPreview: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
-        view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill
         view.backgroundColor = .black
+        view.configure(session: session, device: device)
         return view
     }
 
     func updateUIView(_ view: PreviewView, context: Context) {
-        view.previewLayer.session = session
-        view.device = device
-        view.applyPortraitOrientation()
+        view.configure(session: session, device: device)
     }
 }
 
 private final class PreviewView: UIView {
     override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
     var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
-    var device: AVCaptureDevice?
+    private var device: AVCaptureDevice?
+    private var lastLaidOutSize: CGSize = .zero
+    private var hasAppliedOrientation = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -591,8 +673,26 @@ private final class PreviewView: UIView {
         NotificationCenter.default.removeObserver(self)
     }
 
+    func configure(session: AVCaptureSession, device: AVCaptureDevice?) {
+        var needsOrientationUpdate = false
+        if previewLayer.session !== session {
+            previewLayer.session = session
+            needsOrientationUpdate = true
+        }
+        if self.device !== device {
+            self.device = device
+            needsOrientationUpdate = true
+        }
+        if needsOrientationUpdate {
+            hasAppliedOrientation = false
+            applyPortraitOrientation()
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        guard bounds.size != lastLaidOutSize || !hasAppliedOrientation else { return }
+        lastLaidOutSize = bounds.size
         applyPortraitOrientation()
     }
 
@@ -608,11 +708,18 @@ private final class PreviewView: UIView {
         guard let device, let connection = previewLayer.connection else { return }
         let rotation = PortraitVideoAngle.angle(for: device, previewLayer: previewLayer)
         guard connection.isVideoRotationAngleSupported(rotation) else { return }
-        connection.videoRotationAngle = rotation
-        if connection.isVideoMirroringSupported {
-            connection.automaticallyAdjustsVideoMirroring = false
-            connection.isVideoMirrored = true
+        if connection.videoRotationAngle != rotation {
+            connection.videoRotationAngle = rotation
         }
+        if connection.isVideoMirroringSupported {
+            if connection.automaticallyAdjustsVideoMirroring {
+                connection.automaticallyAdjustsVideoMirroring = false
+            }
+            if !connection.isVideoMirrored {
+                connection.isVideoMirrored = true
+            }
+        }
+        hasAppliedOrientation = true
     }
 }
 
@@ -657,77 +764,17 @@ private struct ReviewView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             VStack(spacing: 16) {
-                HStack {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.body.weight(.semibold))
-                            .frame(width: 44, height: 44)
-                            .background(Color.white.opacity(0.14), in: Circle())
+                reviewHeader
+
+                ViewThatFits(in: .vertical) {
+                    reviewBody(scrollable: false)
+                    ScrollView(.vertical) {
+                        reviewBody(scrollable: true)
                     }
-                    .accessibilityLabel("Close")
-                    Spacer()
-                    Text("Recording")
-                        .font(.headline)
-                    Spacer()
-                    Color.clear.frame(width: 44, height: 44)
                 }
-                .padding(.horizontal, 16)
-
-                VideoPlayer(player: player)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .padding(.horizontal, 16)
-
-                if case .failed(let message) = saveState {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 20)
-                } else if saveState == .needsSettings {
-                    Text("Photos access is off. Turn it on in Settings, then tap Save to Photos.")
-                        .font(.footnote)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 20)
-                }
-
-                if let notice {
-                    Text(notice)
-                        .font(.subheadline)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 20)
-                }
-
-                HStack(spacing: 12) {
-                    Button(action: save) {
-                        Text(saveLabel)
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
-                            .foregroundStyle(.black)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(saveState == .saving || saveState == .saved)
-
-                    Button {
-                        showShare = true
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.headline)
-                            .frame(width: 52, height: 48)
-                            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
-                    }
-                    .accessibilityLabel("Share")
-                }
-                .padding(.horizontal, 16)
-
-                Button("Record again", action: onRecordAgain)
-                    .font(.headline)
-                    .padding(.bottom, 8)
             }
-            .padding(.top, 56)
-            .padding(.bottom, 24)
+            .padding(.top, 12)
+            .padding(.bottom, 16)
             .foregroundStyle(.white)
         }
         .onAppear {
@@ -738,6 +785,7 @@ private struct ReviewView: View {
         }
         .onDisappear {
             player?.pause()
+            player = nil
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, saveState == .needsSettings {
@@ -747,6 +795,110 @@ private struct ReviewView: View {
         .sheet(isPresented: $showShare) {
             ShareSheet(url: url)
         }
+    }
+
+    private var reviewHeader: some View {
+        HStack {
+            Button {
+                dismiss(andThen: onClose)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.14), in: Circle())
+            }
+            .accessibilityLabel("Close")
+            .disabled(saveState == .saving)
+            .opacity(saveState == .saving ? 0.45 : 1)
+            Spacer()
+            Text("Recording")
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Spacer()
+            Color.clear.frame(width: 44, height: 44)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func reviewBody(scrollable: Bool) -> some View {
+        VStack(spacing: 16) {
+            VideoPlayer(player: player)
+                .frame(
+                    minHeight: 220,
+                    idealHeight: 220,
+                    maxHeight: scrollable ? 220 : .infinity
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .padding(.horizontal, 16)
+
+            if case .failed(let message) = saveState {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
+            } else if saveState == .needsSettings {
+                Text("Photos access is off. Turn it on in Settings, then tap Save to Photos.")
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
+            }
+
+            if let notice {
+                Text(notice)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
+            }
+
+            HStack(spacing: 12) {
+                Button(action: save) {
+                    Text(saveLabel)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .padding(.horizontal, 12)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
+                        .foregroundStyle(.black)
+                }
+                .buttonStyle(.plain)
+                .disabled(saveState == .saving || saveState == .saved)
+
+                Button {
+                    showShare = true
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.headline)
+                        .frame(minWidth: 52, minHeight: 48)
+                        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
+                }
+                .accessibilityLabel("Share")
+            }
+            .padding(.horizontal, 16)
+
+            Button("Record again") {
+                dismiss(andThen: onRecordAgain)
+            }
+            .font(.headline)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 8)
+            .disabled(saveState == .saving)
+        }
+    }
+
+    private func dismiss(andThen action: () -> Void) {
+        guard saveState != .saving else { return }
+        player?.pause()
+        player = nil
+        try? FileManager.default.removeItem(at: url)
+        action()
     }
 
     private var saveLabel: String {
@@ -811,24 +963,29 @@ private struct TermsAcknowledgement: View {
     let onAcknowledge: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Before you record")
-                .font(.largeTitle.bold())
-            Text(text)
-                .font(.body)
-                .fixedSize(horizontal: false, vertical: true)
-            Button(action: onAcknowledge) {
-                Text("I understand")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
-                    .foregroundStyle(.black)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Before you record")
+                    .font(.largeTitle.bold())
+                Text(text)
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(action: onAcknowledge) {
+                    Text("I understand")
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .padding(.horizontal, 12)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
+                        .foregroundStyle(.black)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .scrollBounceBehavior(.basedOnSize)
         .background(Color.black)
         .foregroundStyle(.white)
         .presentationBackground(Color.black)

@@ -110,6 +110,36 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(stage.scroll, 0)
     }
 
+    func testResetIfAtEndResetsOnlyWhenAtEndOfPreparedScript() {
+        let stage = StageController()
+        XCTAssertFalse(stage.isAtEnd)
+        stage.resetIfAtEnd()
+        XCTAssertEqual(stage.scroll, 0)
+
+        let overlay = ScriptOverlayView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        stage.attach(overlay)
+        stage.prepare(script: String(repeating: "Read this line. ", count: 80), fontSize: 48, speed: 100)
+        XCTAssertFalse(stage.isAtEnd)
+
+        stage.setScroll(50)
+        XCTAssertFalse(stage.isAtEnd)
+        stage.resetIfAtEnd()
+        XCTAssertEqual(stage.scroll, 50)
+        XCTAssertEqual(overlay.scroll, 50)
+
+        stage.setScroll(999_999)
+        XCTAssertTrue(stage.isAtEnd)
+        stage.resetIfAtEnd()
+        XCTAssertEqual(stage.scroll, 0)
+        XCTAssertEqual(overlay.scroll, 0)
+        XCTAssertFalse(stage.isAtEnd)
+
+        stage.isPlaying = true
+        stage.tick(dt: 1)
+        XCTAssertEqual(stage.scroll, 100)
+        XCTAssertTrue(stage.isPlaying)
+    }
+
     func testANormalFrameAdvancesAndAHitchDoesNot() {
         XCTAssertTrue(ScrollClock.shouldAdvance(dt: 1.0 / 30.0))
         XCTAssertTrue(ScrollClock.shouldAdvance(dt: 0.249))
@@ -368,6 +398,57 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(PurchaseCopy.acknowledgementCopy(hasUsedFreeRecording: true), PurchaseCopy.afterTheFreeRecording)
         XCTAssertFalse(PurchaseCopy.acknowledgementCopy(hasUsedFreeRecording: false).lowercased().contains("free trial"))
         XCTAssertFalse(PurchaseCopy.acknowledgementCopy(hasUsedFreeRecording: true).contains("free to save"))
+    }
+
+    func testStartButtonStaysDisabledUntilTermsOrEntitlementSettle() {
+        XCTAssertFalse(
+            ContentView.canStartStage(
+                script: "   \n",
+                entitlementReady: true,
+                isUnlocked: true,
+                hasAcknowledgedTerms: true
+            )
+        )
+        XCTAssertFalse(
+            ContentView.canStartStage(
+                script: ScriptMetrics.sample,
+                entitlementReady: false,
+                isUnlocked: false,
+                hasAcknowledgedTerms: false
+            )
+        )
+        XCTAssertFalse(
+            ContentView.canStartStage(
+                script: ScriptMetrics.sample,
+                entitlementReady: true,
+                isUnlocked: false,
+                hasAcknowledgedTerms: false
+            )
+        )
+        XCTAssertTrue(
+            ContentView.canStartStage(
+                script: ScriptMetrics.sample,
+                entitlementReady: true,
+                isUnlocked: false,
+                hasAcknowledgedTerms: true
+            )
+        )
+        XCTAssertTrue(
+            ContentView.canStartStage(
+                script: ScriptMetrics.sample,
+                entitlementReady: true,
+                isUnlocked: true,
+                hasAcknowledgedTerms: false
+            )
+        )
+        XCTAssertTrue(
+            ContentView.canStartStage(
+                script: ScriptMetrics.sample,
+                entitlementReady: false,
+                isUnlocked: false,
+                hasAcknowledgedTerms: true
+            )
+        )
     }
 
     func testFirstRecordingStartsOnceAndARejectedStartDoesNotCount() {
