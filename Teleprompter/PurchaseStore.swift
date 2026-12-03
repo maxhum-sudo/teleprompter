@@ -30,6 +30,7 @@ final class PurchaseStore: ObservableObject {
     @Published private(set) var isUnlocked = false
     @Published private(set) var entitlement: RecordingEntitlement = .none
     @Published private(set) var entitlementReady = false
+    @Published private(set) var isBusy = false
     @Published var statusMessage: String?
 
     private var updatesTask: Task<Void, Never>?
@@ -47,6 +48,10 @@ final class PurchaseStore: ObservableObject {
             await self?.listenForUpdates()
         }
         Task { await refresh() }
+    }
+
+    func clearStatusMessage() {
+        statusMessage = nil
     }
 
     func refresh() async {
@@ -86,8 +91,9 @@ final class PurchaseStore: ObservableObject {
         entitlementReady = true
     }
 
-    /// Subscription status stays active through renewal and grace periods, even
-    /// when a transaction's expiration date has already passed.
+    /// Subscription status stays active while subscribed or in a billing grace
+    /// period (not during billing retry, expiration, or revocation), even when
+    /// a transaction's expiration date has already passed.
     /// `Transaction.currentEntitlements` by itself misses that.
     private func applyCurrentEntitlements() async -> MonthlyEntitlement {
         let monthly = await monthlyEntitlement()
@@ -118,16 +124,45 @@ final class PurchaseStore: ObservableObject {
             guard case .verified(let transaction) = status.transaction else { continue }
             sawVerified = true
             guard transaction.revocationDate == nil else { continue }
-            switch status.state {
-            case .subscribed, .inGracePeriod, .inBillingRetryPeriod:
+            if Self.grantsMonthlyAccess(for: status.state) {
                 return .active
-            case .expired, .revoked:
-                continue
-            default:
-                continue
             }
         }
         return sawVerified ? .inactive : .unknown
+    }
+
+    static func grantsMonthlyAccess(for state: Product.SubscriptionInfo.RenewalState) -> Bool {
+        switch state {
+        case .subscribed, .inGracePeriod:
+            return true
+        case .inBillingRetryPeriod, .expired, .revoked:
+            return false
+        default:
+            return false
+        }
+    }
+
+    static func applyingVerifiedPurchase(
+        productID: String,
+        revocationDate: Date?,
+        expirationDate: Date?,
+        now: Date = Date(),
+        to current: RecordingEntitlement
+    ) -> RecordingEntitlement {
+        guard revocationDate == nil else { return current }
+        var hasUnlock = current == .unlock || current == .both
+        var hasMonthly = current == .monthly || current == .both
+        if productID == unlockID {
+            hasUnlock = true
+        } else if productID == monthlyID {
+            if let expirationDate, expirationDate <= now {
+                return current
+            }
+            hasMonthly = true
+        } else {
+            return current
+        }
+        return RecordingEntitlement.resolve(hasUnlock: hasUnlock, hasMonthly: hasMonthly)
     }
 
     private static func isPastExpiration(_ transaction: Transaction) -> Bool {
@@ -136,6 +171,9 @@ final class PurchaseStore: ObservableObject {
     }
 
     func purchase(_ product: Product) async -> Bool {
+        guard !isBusy else { return false }
+        isBusy = true
+        defer { isBusy = false }
         statusMessage = nil
         do {
             let result = try await product.purchase()
@@ -147,6 +185,17 @@ final class PurchaseStore: ObservableObject {
                 }
                 await transaction.finish()
                 await refreshEntitlements()
+                let updated = Self.applyingVerifiedPurchase(
+                    productID: transaction.productID,
+                    revocationDate: transaction.revocationDate,
+                    expirationDate: transaction.expirationDate,
+                    to: entitlement
+                )
+                if updated != entitlement {
+                    entitlement = updated
+                    isUnlocked = entitlement != .none
+                    entitlementReady = true
+                }
                 return isUnlocked
             case .userCancelled:
                 return false
@@ -164,6 +213,9 @@ final class PurchaseStore: ObservableObject {
     }
 
     func restore() async -> Bool {
+        guard !isBusy else { return false }
+        isBusy = true
+        defer { isBusy = false }
         statusMessage = nil
         do {
             try await AppStore.sync()

@@ -110,6 +110,131 @@ final class PurchaseTests: XCTestCase {
         XCTAssertNil(store.statusMessage)
     }
 
+    func testProductsStorekitIsBundledForTestsNotMainApp() {
+        XCTAssertNil(
+            Bundle.main.url(forResource: "Products", withExtension: "storekit"),
+            "Products.storekit must not ship inside Teleprompter.app."
+        )
+        XCTAssertNotNil(
+            Bundle(for: PurchaseTests.self).url(forResource: "Products", withExtension: "storekit"),
+            "Products.storekit must stay bundled in TeleprompterTests."
+        )
+    }
+
+    func testClearStatusMessageClearsStaleErrors() async throws {
+        let store = try await makeReadyStore()
+        let restored = await store.restore()
+        XCTAssertFalse(restored)
+        XCTAssertEqual(store.statusMessage, "No purchase was found.")
+
+        store.clearStatusMessage()
+        XCTAssertNil(store.statusMessage)
+    }
+
+    func testIsBusyStartsFalseAndResetsAfterPurchaseAndRestore() async throws {
+        let idleStore = PurchaseStore(autostart: false)
+        XCTAssertFalse(idleStore.isBusy)
+
+        let store = try await makeReadyStore()
+        XCTAssertFalse(store.isBusy)
+
+        let restored = await store.restore()
+        XCTAssertFalse(restored)
+        XCTAssertFalse(store.isBusy)
+
+        let product = try XCTUnwrap(store.unlockProduct)
+        let bought = await store.purchase(product)
+        XCTAssertTrue(bought)
+        XCTAssertFalse(store.isBusy)
+    }
+
+    func testConcurrentPurchaseIsRejectedWhileInFlight() async throws {
+        let store = try await makeReadyStore()
+        let product = try XCTUnwrap(store.unlockProduct)
+        let first = Task { await store.purchase(product) }
+        let second = Task { await store.purchase(product) }
+        let firstResult = await first.value
+        let secondResult = await second.value
+        XCTAssertNotEqual(firstResult, secondResult)
+        XCTAssertFalse(store.isBusy)
+        XCTAssertTrue(store.isUnlocked)
+    }
+
+    func testRenewalStateEntitlementRules() {
+        XCTAssertTrue(PurchaseStore.grantsMonthlyAccess(for: .subscribed))
+        XCTAssertTrue(PurchaseStore.grantsMonthlyAccess(for: .inGracePeriod))
+        XCTAssertFalse(PurchaseStore.grantsMonthlyAccess(for: .inBillingRetryPeriod))
+        XCTAssertFalse(PurchaseStore.grantsMonthlyAccess(for: .expired))
+        XCTAssertFalse(PurchaseStore.grantsMonthlyAccess(for: .revoked))
+    }
+
+    func testApplyingVerifiedPurchaseAccountsForConfirmedTransactions() {
+        let now = Date()
+        let future = now.addingTimeInterval(60 * 60 * 24)
+        let past = now.addingTimeInterval(-60)
+
+        XCTAssertEqual(
+            PurchaseStore.applyingVerifiedPurchase(
+                productID: PurchaseStore.unlockID,
+                revocationDate: nil,
+                expirationDate: nil,
+                now: now,
+                to: .none
+            ),
+            .unlock
+        )
+        XCTAssertEqual(
+            PurchaseStore.applyingVerifiedPurchase(
+                productID: PurchaseStore.unlockID,
+                revocationDate: nil,
+                expirationDate: nil,
+                now: now,
+                to: .monthly
+            ),
+            .both
+        )
+        XCTAssertEqual(
+            PurchaseStore.applyingVerifiedPurchase(
+                productID: PurchaseStore.monthlyID,
+                revocationDate: nil,
+                expirationDate: future,
+                now: now,
+                to: .none
+            ),
+            .monthly
+        )
+        XCTAssertEqual(
+            PurchaseStore.applyingVerifiedPurchase(
+                productID: PurchaseStore.monthlyID,
+                revocationDate: nil,
+                expirationDate: past,
+                now: now,
+                to: .none
+            ),
+            .none
+        )
+        XCTAssertEqual(
+            PurchaseStore.applyingVerifiedPurchase(
+                productID: PurchaseStore.unlockID,
+                revocationDate: now,
+                expirationDate: nil,
+                now: now,
+                to: .none
+            ),
+            .none
+        )
+        XCTAssertEqual(
+            PurchaseStore.applyingVerifiedPurchase(
+                productID: "com.teleprompter.mvp.unknown",
+                revocationDate: nil,
+                expirationDate: future,
+                now: now,
+                to: .none
+            ),
+            .none
+        )
+    }
+
     private func makeReadyStore() async throws -> PurchaseStore {
         let store = PurchaseStore()
         let deadline = Date().addingTimeInterval(8)

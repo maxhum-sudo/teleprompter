@@ -22,7 +22,6 @@
 		A1000000000000000000000C /* ScriptScroll.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000F /* ScriptScroll.swift */; };
 		A1000000000000000000000D /* FeatureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* FeatureTests.swift */; };
 		A1000000000000000000000E /* PurchaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* PurchaseTests.swift */; };
-		A1000000000000000000001F /* Products.storekit in Resources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* Products.storekit */; };
 		A10000000000000000000020 /* Products.storekit in Resources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* Products.storekit */; };
 		A10000000000000000000021 /* PurchaseCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* PurchaseCopy.swift */; };
 		A10000000000000000000022 /* PlanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* PlanView.swift */; };
@@ -226,7 +225,6 @@
 			files = (
 				A10000000000000000000007 /* Assets.xcassets in Resources */,
 				A10000000000000000000008 /* PrivacyInfo.xcprivacy in Resources */,
-				A1000000000000000000001F /* Products.storekit in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
