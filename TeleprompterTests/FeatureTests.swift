@@ -57,6 +57,15 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(Int(size.height) % 2, 0)
     }
 
+    func testSpeedRangeStartsReadableAndReachesAFastRead() {
+        XCTAssertGreaterThanOrEqual(ScriptPace.minimum, 160)
+        XCTAssertGreaterThanOrEqual(ScriptPace.maximum, 760)
+        XCTAssertGreaterThan(ScriptPace.initial, ScriptPace.minimum)
+        XCTAssertLessThan(ScriptPace.initial, ScriptPace.maximum)
+        XCTAssertEqual(ScriptPace.pointsPerSecond(pace: 240, fontSize: 120), 240)
+        XCTAssertEqual(ScriptPace.pointsPerSecond(pace: 240, fontSize: 240), 480)
+    }
+
     func testScrollLimitMatchesTheDrawnScript() {
         let stage = StageController()
         stage.prepare(script: ScriptMetrics.sample, fontSize: 80, speed: 130)
@@ -219,6 +228,20 @@ final class FeatureTests: XCTestCase {
         XCTAssertTrue(appeared)
     }
 
+    func testPortraitVideoDoesNotLieOnItsSide() {
+        XCTAssertEqual(PortraitVideoAngle.resolve(relativeToPortrait: nil, horizonLevel: 0), 90)
+        XCTAssertEqual(PortraitVideoAngle.resolve(relativeToPortrait: nil, horizonLevel: 180), 90)
+        XCTAssertEqual(PortraitVideoAngle.resolve(relativeToPortrait: nil, horizonLevel: 90), 90)
+        XCTAssertEqual(PortraitVideoAngle.resolve(relativeToPortrait: nil, horizonLevel: 270), 270)
+        XCTAssertEqual(PortraitVideoAngle.resolve(relativeToPortrait: 90, horizonLevel: 180), 90)
+        XCTAssertEqual(PortraitVideoAngle.resolve(relativeToPortrait: 270, horizonLevel: 0), 270)
+        XCTAssertEqual(
+            PortraitVideoAngle.resolve(relativeToPortrait: 0, horizonLevel: 90),
+            0,
+            "A camera whose sensor is already upright in portrait must not be turned on its side."
+        )
+    }
+
     func testRecordingOnAFrontCameraProducesAPlayableFile() async throws {
         guard AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil else {
             throw XCTSkip("This simulator has no front camera, so a live recording cannot be produced here.")
@@ -303,6 +326,10 @@ final class FeatureTests: XCTestCase {
             PurchaseCopy.beforeYouRecord,
             PurchaseCopy.afterTheFreeRecording,
             PurchaseCopy.saveTheFreeRecording,
+            PurchaseCopy.payOncePoints.joined(separator: " "),
+            PurchaseCopy.payMonthlyPoints.joined(separator: " "),
+            PurchaseCopy.payOnceCadence,
+            PurchaseCopy.payMonthlyCadence,
         ].joined(separator: " ")
         XCTAssertFalse(combined.lowercased().contains("free trial"))
         XCTAssertFalse(combined.lowercased().contains("only way"))
@@ -310,6 +337,26 @@ final class FeatureTests: XCTestCase {
         XCTAssertFalse(PurchaseCopy.beforeYouRecord.contains("$"))
         XCTAssertFalse(PurchaseCopy.afterTheFreeRecording.contains("$"))
         XCTAssertFalse(PurchaseCopy.saveTheFreeRecording.contains("$"))
+        XCTAssertEqual(PurchaseCopy.payOncePoints, [
+            "Own current features forever",
+            "Updates included",
+        ])
+        XCTAssertEqual(PurchaseCopy.payMonthlyPoints, [
+            "Lowest price for a month",
+            "Updates included",
+        ])
+        XCTAssertEqual(PurchaseCopy.payOncePoints.count, 2)
+        XCTAssertEqual(PurchaseCopy.payMonthlyPoints.count, 2)
+        XCTAssertFalse(PurchaseCopy.payOncePoints.joined().contains("$"))
+        XCTAssertFalse(PurchaseCopy.payMonthlyPoints.joined().contains("$"))
+        XCTAssertFalse(PurchaseCopy.payMonthlyPoints.joined().lowercased().contains("free trial"))
+        XCTAssertTrue(PurchaseCopy.payOnceCadence.contains("One-time"))
+        XCTAssertTrue(PurchaseCopy.payMonthlyCadence.contains("Renews"))
+        XCTAssertNil(PurchaseCopy.cardPrice(displayPrice: nil, perMonth: false))
+        XCTAssertNil(PurchaseCopy.cardPrice(displayPrice: "", perMonth: true))
+        XCTAssertEqual(PurchaseCopy.cardPrice(displayPrice: "$4.99", perMonth: false), "$4.99")
+        XCTAssertEqual(PurchaseCopy.cardPrice(displayPrice: "$0.99", perMonth: true), "$0.99 / month")
+        XCTAssertEqual(PurchaseCopy.cardPrice(displayPrice: "4,99 €", perMonth: true), "4,99 € / month")
     }
 
     func testFreeThenPaidTermsRequireAcknowledgement() {
@@ -321,6 +368,35 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(PurchaseCopy.acknowledgementCopy(hasUsedFreeRecording: true), PurchaseCopy.afterTheFreeRecording)
         XCTAssertFalse(PurchaseCopy.acknowledgementCopy(hasUsedFreeRecording: false).lowercased().contains("free trial"))
         XCTAssertFalse(PurchaseCopy.acknowledgementCopy(hasUsedFreeRecording: true).contains("free to save"))
+    }
+
+    func testFirstRecordingStartsOnceAndARejectedStartDoesNotCount() {
+        var memory = FunnelMemory()
+        XCTAssertNil(FunnelEvents.noteStart(accepted: false, memory: &memory))
+        XCTAssertFalse(memory.hasStartedRecording)
+
+        XCTAssertEqual(FunnelEvents.noteStart(accepted: true, memory: &memory), .firstRecordingStarted)
+        XCTAssertTrue(memory.hasStartedRecording)
+        XCTAssertNil(FunnelEvents.noteStart(accepted: true, memory: &memory))
+    }
+
+    func testFirstFinishedRecordingSendsOnce() {
+        var memory = FunnelMemory()
+        XCTAssertNil(FunnelEvents.noteFinish(succeeded: false, memory: &memory))
+        XCTAssertFalse(memory.hasUsedFreeRecording)
+
+        XCTAssertEqual(FunnelEvents.noteFinish(succeeded: true, memory: &memory), .firstRecordingCompleted)
+        XCTAssertTrue(memory.hasUsedFreeRecording)
+        XCTAssertNil(FunnelEvents.noteFinish(succeeded: true, memory: &memory))
+        XCTAssertTrue(memory.hasUsedFreeRecording)
+    }
+
+    func testPaywallViewSendsOnEveryPaywallTap() {
+        XCTAssertEqual(FunnelEvents.noteRecordTap(.showPaywall), .paywallViewed)
+        XCTAssertEqual(FunnelEvents.noteRecordTap(.showPaywall), .paywallViewed)
+        XCTAssertNil(FunnelEvents.noteRecordTap(.startCountdown))
+        XCTAssertNil(FunnelEvents.noteRecordTap(.stopOrCancel))
+        XCTAssertNil(FunnelEvents.noteRecordTap(.waitForEntitlement))
     }
 
     func testEntitlementRule() {

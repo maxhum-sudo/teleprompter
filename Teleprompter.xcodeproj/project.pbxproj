@@ -26,6 +26,7 @@
 		A10000000000000000000020 /* Products.storekit in Resources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* Products.storekit */; };
 		A10000000000000000000021 /* PurchaseCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* PurchaseCopy.swift */; };
 		A10000000000000000000022 /* PlanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* PlanView.swift */; };
+		A10000000000000000000023 /* FunnelEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* FunnelEvents.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -59,6 +60,7 @@
 		A20000000000000000000012 /* TeleprompterTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TeleprompterTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000013 /* PurchaseCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PurchaseCopy.swift; sourceTree = "<group>"; };
 		A20000000000000000000014 /* PlanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanView.swift; sourceTree = "<group>"; };
+		A20000000000000000000015 /* FunnelEvents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FunnelEvents.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -107,6 +109,7 @@
 				A20000000000000000000005 /* ScriptOverlayView.swift */,
 				A20000000000000000000006 /* CameraRecorder.swift */,
 				A2000000000000000000000B /* RecordAccess.swift */,
+				A20000000000000000000015 /* FunnelEvents.swift */,
 				A2000000000000000000000C /* PurchaseStore.swift */,
 				A2000000000000000000000D /* PaywallView.swift */,
 				A20000000000000000000013 /* PurchaseCopy.swift */,
@@ -249,6 +252,7 @@
 				A10000000000000000000005 /* ScriptOverlayView.swift in Sources */,
 				A10000000000000000000006 /* CameraRecorder.swift in Sources */,
 				A10000000000000000000009 /* RecordAccess.swift in Sources */,
+				A10000000000000000000023 /* FunnelEvents.swift in Sources */,
 				A1000000000000000000000A /* PurchaseStore.swift in Sources */,
 				A1000000000000000000000B /* PaywallView.swift in Sources */,
 				A10000000000000000000021 /* PurchaseCopy.swift in Sources */,
@@ -382,7 +386,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Teleprompter/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Teleprompter;
@@ -409,7 +413,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Teleprompter/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Teleprompter;

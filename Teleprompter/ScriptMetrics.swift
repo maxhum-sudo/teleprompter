@@ -1,6 +1,19 @@
 import CoreText
 import UIKit
 
+/// Scroll pace in points per second on the 1080-wide canvas, measured at a 120-point font.
+enum ScriptPace {
+    static let minimum = 160.0
+    static let maximum = 760.0
+    static let initial = 260.0
+    static let referenceFont = 120.0
+
+    /// Larger type moves more points per second so a pace stays the same number of lines.
+    static func pointsPerSecond(pace: Double, fontSize: Double) -> CGFloat {
+        CGFloat(pace * max(fontSize, 1) / referenceFont)
+    }
+}
+
 enum ScriptMetrics {
     static let canvasWidth: CGFloat = 1080
     static let readingLineRatio: CGFloat = 0.22

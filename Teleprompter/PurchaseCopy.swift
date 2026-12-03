@@ -26,6 +26,26 @@ enum PurchaseCopy {
     static let afterTheFreeRecording = "Your free recording has been used. Practice stays free. The red Record button now requires a purchase. The choices are Unlock, paid once, or Teleprompter Monthly, which renews until you cancel it."
     static let saveTheFreeRecording = "Save to Photos now, or use Share. If you close without saving, it is discarded. Record again returns to the prompter and does not charge you. On the prompter, the red Record button then requires a purchase. The choices are Unlock, paid once, or Teleprompter Monthly, which renews until you cancel it. Practice stays free."
 
+    static let payOnceName = "Pay once"
+    static let payMonthlyName = "Pay monthly"
+    static let payOnceCadence = "One-time purchase"
+    static let payMonthlyCadence = "Renews each month"
+    static let payOncePoints = [
+        "Own current features forever",
+        "Updates included",
+    ]
+    static let payMonthlyPoints = [
+        "Lowest price for a month",
+        "Updates included",
+    ]
+
+    /// StoreKit's `displayPrice` is already formatted for the Apple Account storefront.
+    /// This only attaches the billing period. It never invents a currency.
+    static func cardPrice(displayPrice: String?, perMonth: Bool) -> String? {
+        guard let displayPrice, !displayPrice.isEmpty else { return nil }
+        return perMonth ? "\(displayPrice) / month" : displayPrice
+    }
+
     static func unlockTitle(price: String?) -> String {
         guard let price else { return "Unlock, one-time purchase" }
         return "Unlock for \(price), one-time purchase"

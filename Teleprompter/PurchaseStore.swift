@@ -1,5 +1,11 @@
 import StoreKit
 
+private enum MonthlyEntitlement {
+    case active
+    case inactive
+    case unknown
+}
+
 enum RecordingEntitlement: Equatable {
     case none
     case monthly
@@ -64,24 +70,69 @@ final class PurchaseStore: ObservableObject {
     }
 
     func refreshEntitlements() async {
+        if monthlyProduct == nil {
+            await loadProducts()
+        }
+        // StoreKit can report no subscription for a moment after launch or
+        // purchase, then report the current one. Wait briefly before deciding
+        // the account is locked, and stop early once the status is definitive.
+        for attempt in 0..<6 {
+            let monthly = await applyCurrentEntitlements()
+            if isUnlocked || monthly == .inactive || attempt == 5 {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        entitlementReady = true
+    }
+
+    /// Subscription status stays active through renewal and grace periods, even
+    /// when a transaction's expiration date has already passed.
+    /// `Transaction.currentEntitlements` by itself misses that.
+    private func applyCurrentEntitlements() async -> MonthlyEntitlement {
+        let monthly = await monthlyEntitlement()
         var hasUnlock = false
-        var hasMonthly = false
+        var hasMonthly = monthly == .active
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result else { continue }
             guard transaction.revocationDate == nil else { continue }
-            if let expiration = transaction.expirationDate, expiration <= Date() {
-                continue
-            }
             if transaction.productID == Self.unlockID {
                 hasUnlock = true
             }
-            if transaction.productID == Self.monthlyID {
+            if monthly == .unknown,
+               transaction.productID == Self.monthlyID,
+               !Self.isPastExpiration(transaction) {
                 hasMonthly = true
             }
         }
         entitlement = RecordingEntitlement.resolve(hasUnlock: hasUnlock, hasMonthly: hasMonthly)
         isUnlocked = entitlement != .none
-        entitlementReady = true
+        return monthly
+    }
+
+    private func monthlyEntitlement() async -> MonthlyEntitlement {
+        guard let subscription = monthlyProduct?.subscription else { return .unknown }
+        guard let statuses = try? await subscription.status, !statuses.isEmpty else { return .unknown }
+        var sawVerified = false
+        for status in statuses {
+            guard case .verified(let transaction) = status.transaction else { continue }
+            sawVerified = true
+            guard transaction.revocationDate == nil else { continue }
+            switch status.state {
+            case .subscribed, .inGracePeriod, .inBillingRetryPeriod:
+                return .active
+            case .expired, .revoked:
+                continue
+            default:
+                continue
+            }
+        }
+        return sawVerified ? .inactive : .unknown
+    }
+
+    private static func isPastExpiration(_ transaction: Transaction) -> Bool {
+        guard let expiration = transaction.expirationDate else { return false }
+        return expiration <= Date()
     }
 
     func purchase(_ product: Product) async -> Bool {

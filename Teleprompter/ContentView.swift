@@ -6,7 +6,7 @@ import SwiftUI
 struct ContentView: View {
     @AppStorage("script") private var script = ScriptMetrics.sample
     @AppStorage("fontSize") private var fontSize = 120.0
-    @AppStorage("speed") private var speed = 130.0
+    @AppStorage("speed") private var speed = ScriptPace.initial
     @State private var showStage = false
     @FocusState private var editorFocused: Bool
     @EnvironmentObject private var purchases: PurchaseStore
@@ -34,6 +34,16 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showPlan) {
             PlanView(store: purchases)
+        }
+        .onAppear(perform: liftSlowSavedSpeed)
+    }
+
+    /// Saved speeds from the old 40...280 slider sit in the crawl. Bring those up to a readable start.
+    private func liftSlowSavedSpeed() {
+        if speed < ScriptPace.minimum {
+            speed = ScriptPace.initial
+        } else if speed > ScriptPace.maximum {
+            speed = ScriptPace.maximum
         }
     }
 
@@ -123,6 +133,8 @@ struct StageView: View {
 
     @EnvironmentObject private var purchases: PurchaseStore
     @AppStorage("hasUsedFreeRecording") private var hasUsedFreeRecording = false
+    @AppStorage("hasStartedRecording") private var hasStartedRecording = false
+    private let funnel = PostHogFunnelReporter()
     @StateObject private var camera = CameraRecorder()
     @StateObject private var stage = StageController()
     @State private var showPaywall = false
@@ -140,7 +152,7 @@ struct StageView: View {
         GeometryReader { geo in
             ZStack {
                 Color.black
-                CameraPreview(session: camera.session, device: camera.videoDevice, angle: camera.portraitAngle)
+                CameraPreview(session: camera.session, device: camera.videoDevice)
                 ScriptOverlayRepresentable(stage: stage)
                 Color.clear
                     .contentShape(Rectangle())
@@ -164,7 +176,7 @@ struct StageView: View {
         .persistentSystemOverlays(.hidden)
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
-            stage.prepare(script: script, fontSize: CGFloat(fontSize), speed: CGFloat(speed))
+            stage.prepare(script: script, fontSize: CGFloat(fontSize), speed: appliedSpeed(speed, fontSize: fontSize))
             camera.start()
         }
         .onDisappear {
@@ -175,20 +187,28 @@ struct StageView: View {
             camera.stop()
         }
         .onChange(of: fontSize) { _, newValue in
-            stage.prepare(script: script, fontSize: CGFloat(newValue), speed: CGFloat(speed))
+            stage.prepare(script: script, fontSize: CGFloat(newValue), speed: appliedSpeed(speed, fontSize: newValue))
         }
         .onChange(of: speed) { _, newValue in
-            stage.setSpeed(CGFloat(newValue))
+            stage.setSpeed(appliedSpeed(newValue, fontSize: fontSize))
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase != .active, countdown != nil else { return }
             countdownTask?.cancel()
             countdown = nil
         }
+        .onChange(of: camera.acceptedStartCount) { _, count in
+            guard count > 0 else { return }
+            var memory = funnelMemory()
+            let event = FunnelEvents.noteStart(accepted: true, memory: &memory)
+            store(memory)
+            report(event)
+        }
         .onChange(of: camera.finishedURL) { _, url in
-            if url != nil {
-                hasUsedFreeRecording = true
-            }
+            var memory = funnelMemory()
+            let event = FunnelEvents.noteFinish(succeeded: url != nil, memory: &memory)
+            store(memory)
+            report(event)
         }
         .sheet(isPresented: $showPaywall) {
             PaywallView(store: purchases) {
@@ -307,7 +327,7 @@ struct StageView: View {
     private var controlBar: some View {
         VStack(spacing: 14) {
             if !camera.isRecording && countdown == nil {
-                labeledSlider(title: "Speed", value: $speed, range: 40...280)
+                labeledSlider(title: "Speed", value: $speed, range: ScriptPace.minimum...ScriptPace.maximum)
                 labeledSlider(title: "Size", value: $fontSize, range: 72...210)
                 if !hasDragged {
                     Text("Drag the script to move it")
@@ -369,6 +389,10 @@ struct StageView: View {
         .buttonStyle(.plain)
         .disabled(camera.gate != .ready && !camera.isRecording)
         .accessibilityLabel(isResolvingEntitlement ? "Checking purchase" : (camera.isRecording ? "Stop recording" : "Record"))
+    }
+
+    private func appliedSpeed(_ pace: Double, fontSize: Double) -> CGFloat {
+        ScriptPace.pointsPerSecond(pace: pace, fontSize: fontSize)
     }
 
     private func labeledSlider(title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
@@ -470,7 +494,38 @@ struct StageView: View {
         case .startCountdown:
             beginCountdown()
         case .showPaywall:
-            showPaywall = true
+            guard !isResolvingEntitlement else { return }
+            isResolvingEntitlement = true
+            let gate = recordGate
+            Task {
+                await purchases.refreshEntitlements()
+                isResolvingEntitlement = false
+                guard gate == recordGate else { return }
+                if purchases.isUnlocked {
+                    beginCountdown()
+                } else {
+                    showPaywall = true
+                    report(FunnelEvents.noteRecordTap(.showPaywall))
+                }
+            }
+        }
+    }
+
+    private func funnelMemory() -> FunnelMemory {
+        FunnelMemory(
+            hasStartedRecording: hasStartedRecording,
+            hasUsedFreeRecording: hasUsedFreeRecording
+        )
+    }
+
+    private func store(_ memory: FunnelMemory) {
+        hasStartedRecording = memory.hasStartedRecording
+        hasUsedFreeRecording = memory.hasUsedFreeRecording
+    }
+
+    private func report(_ event: FunnelEvent?) {
+        if let event {
+            funnel.report(event)
         }
     }
 
@@ -497,7 +552,6 @@ struct StageView: View {
 private struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
     let device: AVCaptureDevice?
-    let angle: (AVCaptureDevice) -> CGFloat
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
@@ -510,7 +564,7 @@ private struct CameraPreview: UIViewRepresentable {
     func updateUIView(_ view: PreviewView, context: Context) {
         view.previewLayer.session = session
         view.device = device
-        view.angle = angle
+        view.applyPortraitOrientation()
     }
 }
 
@@ -518,25 +572,47 @@ private final class PreviewView: UIView {
     override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
     var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
     var device: AVCaptureDevice?
-    var angle: ((AVCaptureDevice) -> CGFloat)?
-    private var applied = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(sessionStarted),
+            name: .AVCaptureSessionDidStartRunning,
+            object: nil
+        )
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard !applied, let device, let connection = previewLayer.connection else { return }
-        var rotation = angle?(device) ?? 0
-        if rotation == 0 {
-            let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
-            rotation = coordinator.videoRotationAngleForHorizonLevelPreview
+        applyPortraitOrientation()
+    }
+
+    @objc private func sessionStarted(_ notification: Notification) {
+        guard let session = notification.object as? AVCaptureSession else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, session === self.previewLayer.session else { return }
+            self.applyPortraitOrientation()
         }
-        if rotation == 0 { rotation = 90 }
+    }
+
+    func applyPortraitOrientation() {
+        guard let device, let connection = previewLayer.connection else { return }
+        let rotation = PortraitVideoAngle.angle(for: device, previewLayer: previewLayer)
         guard connection.isVideoRotationAngleSupported(rotation) else { return }
         connection.videoRotationAngle = rotation
         if connection.isVideoMirroringSupported {
             connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = true
         }
-        applied = true
     }
 }
 

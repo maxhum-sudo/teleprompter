@@ -113,7 +113,7 @@ No login is required. A sample script is already in the editor on first launch. 
 7. Tap the red Record button. A 3-2-1 countdown plays, then recording starts and the script scrolls. Tap the stop square, or Close, to finish. Tapping Record or Close during the countdown cancels it.
 8. Playback appears. Tap Save to Photos and allow adding to Photos, or tap Share. Record again returns to the prompter. Close returns to the editor. Closing without saving discards that take. The script, size, and speed stay on the device.
 
-Purchases use Apple In-App Purchase. There is no account system, server, analytics, advertising, AI service, or third-party SDK. Camera, microphone, saving to Photos, and purchases use Apple frameworks only. The script and settings stay on the device.
+Purchases use Apple In-App Purchase. The app sends product events to PostHog: the first recording started, the first recording finished, and each paywall view, plus ordinary app lifecycle events. There is no account system, advertising, or AI service. Camera, microphone, saving to Photos, and purchases use Apple frameworks. PostHog is the analytics SDK. The script and settings stay on the device.
 
 Account registration, login, and account deletion: not applicable. The app does not create accounts.
 User-generated content shared with other people: none. There is no feed, profile, or social feature, so there is no reporting or blocking mechanism.
