@@ -25,6 +25,8 @@ If the key is missing, blank, still a placeholder, or an unresolved `$(POSTHOG_A
 
 A project token was previously hardcoded in `TeleprompterApp.swift` and is in git history. Put a **new** key in `PostHog.local.xcconfig` and rotate the old one in PostHog.
 
+Archive and CI machines also need `Config/PostHog.local.xcconfig`. A clean checkout has an empty key, so a Release archive built without that file ships with analytics off.
+
 UI tests and unit tests set `TELEPROMPTER_TESTS=1`, which also skips setup.
 
 ### Events
@@ -49,7 +51,7 @@ UI tests and unit tests set `TELEPROMPTER_TESTS=1`, which also skips setup.
 
 Script text, video, and payment details are never sent. Session replay and element autocapture stay off.
 
-People stay anonymous until StoreKit has an `originalID`. That value is used as `app_store_<id>` so reinstalls can join the same subscriber. `subscription_status` (`none` / `monthly` / `unlock` / `both`) and `is_unlocked` are person properties.
+People stay anonymous until StoreKit has an `originalID`. The lifetime Unlock id is preferred over the monthly id. That value is used as `app_store_<id>` so reinstalls can join the same subscriber. After that identify, `subscription_status` (`none` / `monthly` / `unlock` / `both`) and `is_unlocked` are person properties. Before a purchase they are only super properties on events.
 
 ### Opt out
 

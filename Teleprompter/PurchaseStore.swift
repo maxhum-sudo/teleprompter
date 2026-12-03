@@ -66,7 +66,8 @@ final class PurchaseStore: ObservableObject {
     func refreshEntitlements() async {
         var hasUnlock = false
         var hasMonthly = false
-        var originalTransactionID: UInt64?
+        var unlockOriginalID: UInt64?
+        var monthlyOriginalID: UInt64?
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result else { continue }
             guard transaction.revocationDate == nil else { continue }
@@ -75,19 +76,20 @@ final class PurchaseStore: ObservableObject {
             }
             if transaction.productID == Self.unlockID {
                 hasUnlock = true
-                originalTransactionID = originalTransactionID ?? transaction.originalID
+                unlockOriginalID = transaction.originalID
             }
             if transaction.productID == Self.monthlyID {
                 hasMonthly = true
-                if originalTransactionID == nil {
-                    originalTransactionID = transaction.originalID
-                }
+                monthlyOriginalID = transaction.originalID
             }
         }
         entitlement = RecordingEntitlement.resolve(hasUnlock: hasUnlock, hasMonthly: hasMonthly)
         isUnlocked = entitlement != .none
         entitlementReady = true
-        Analytics.setSubscriptionStatus(entitlement, originalTransactionID: originalTransactionID)
+        Analytics.setSubscriptionStatus(
+            entitlement,
+            originalTransactionID: unlockOriginalID ?? monthlyOriginalID
+        )
     }
 
     func purchase(_ product: Product) async -> Bool {

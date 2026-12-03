@@ -75,6 +75,7 @@ enum Analytics {
         config.captureScreenViews = false
         config.captureApplicationLifecycleEvents = false
         config.captureElementInteractions = false
+        config.surveys = false
         config.personProfiles = .identifiedOnly
         config.optOut = UserDefaults.standard.bool(forKey: optOutStorageKey)
         PostHogSDK.shared.setup(config)
