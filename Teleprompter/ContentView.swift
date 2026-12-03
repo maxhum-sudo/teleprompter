@@ -8,6 +8,7 @@ struct ContentView: View {
     @AppStorage("fontSize") private var fontSize = 120.0
     @AppStorage("speed") private var speed = 130.0
     @State private var showStage = false
+    @State private var scriptSource = ScriptSourceTracker()
     @FocusState private var editorFocused: Bool
     @EnvironmentObject private var purchases: PurchaseStore
     @AppStorage("hasUsedFreeRecording") private var hasUsedFreeRecording = false
@@ -60,6 +61,7 @@ struct ContentView: View {
 
             Button {
                 editorFocused = false
+                Analytics.scriptCreatedIfNeeded(script: script, source: scriptSource.source)
                 showStage = true
             } label: {
                 Text("Start")
@@ -81,6 +83,12 @@ struct ContentView: View {
                 Spacer()
                 Button("Done") { editorFocused = false }
             }
+        }
+        .onAppear {
+            scriptSource.loadPersisted(script, sample: ScriptMetrics.sample)
+        }
+        .onChange(of: script) { oldValue, newValue in
+            scriptSource.noteChange(from: oldValue, to: newValue, sample: ScriptMetrics.sample)
         }
         .sheet(isPresented: showAcknowledgement) {
             TermsAcknowledgement(
@@ -134,6 +142,7 @@ struct StageView: View {
     @State private var scrub = ScriptScrub()
     @State private var hasDragged = false
     @State private var lastTick: Date?
+    @State private var recordingBeganAt: Date?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -185,9 +194,21 @@ struct StageView: View {
             countdownTask?.cancel()
             countdown = nil
         }
+        .onChange(of: camera.isRecording) { _, recording in
+            if recording {
+                recordingBeganAt = Date()
+                Analytics.recordingStarted(isFreeRecording: !purchases.isUnlocked && !hasUsedFreeRecording)
+            }
+        }
         .onChange(of: camera.finishedURL) { _, url in
             if url != nil {
+                let duration = recordingBeganAt.map { Date().timeIntervalSince($0) } ?? 0
+                Analytics.recordingCompleted(
+                    duration: duration,
+                    isFreeRecording: !purchases.isUnlocked && !hasUsedFreeRecording
+                )
                 hasUsedFreeRecording = true
+                recordingBeganAt = nil
             }
         }
         .sheet(isPresented: $showPaywall) {
@@ -636,6 +657,7 @@ private struct ReviewView: View {
 
                     Button {
                         showShare = true
+                        Analytics.recordingShared()
                     } label: {
                         Image(systemName: "square.and.arrow.up")
                             .font(.headline)
@@ -701,6 +723,7 @@ private struct ReviewView: View {
                     PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
                 }
                 saveState = .saved
+                Analytics.recordingExported(destination: "photos")
             } catch {
                 saveState = .failed(error.localizedDescription)
             }

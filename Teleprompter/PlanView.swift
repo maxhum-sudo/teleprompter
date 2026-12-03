@@ -81,6 +81,8 @@ struct PlanView: View {
                 Link("Terms of Use", destination: termsURL)
             }
             .font(.footnote)
+
+            AnalyticsPrivacyToggle()
             }
         }
         .padding(20)

@@ -1,0 +1,8 @@
+// Defaults used by every checkout. Copy PostHog.local.xcconfig.example to
+// PostHog.local.xcconfig (gitignored) and put the project API key there.
+// URLs cannot use // — xcconfig treats that as a comment — so $() splits them.
+
+POSTHOG_API_KEY =
+POSTHOG_HOST = https:/$()/us.i.posthog.com
+
+#include? "PostHog.local.xcconfig"

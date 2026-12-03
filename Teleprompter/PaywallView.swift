@@ -4,6 +4,8 @@ import SwiftUI
 struct PaywallView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: PurchaseStore
+    var placement = "record_button"
+    var trigger = "free_recording_used"
     let onUnlocked: () -> Void
 
     private let privacyURL = URL(string: "https://maxhum-sudo.github.io/teleprompter/privacy.html")!
@@ -45,6 +47,8 @@ struct PaywallView: View {
                     Link("Terms of Use", destination: termsURL)
                 }
                 .font(.footnote)
+
+                AnalyticsPrivacyToggle()
 
                 if let statusMessage = store.statusMessage {
                     Text(statusMessage)
@@ -92,6 +96,9 @@ struct PaywallView: View {
         .foregroundStyle(.white)
         .presentationBackground(Color.black)
         .presentationDragIndicator(.visible)
+        .onAppear {
+            Analytics.paywallViewed(placement: placement, trigger: trigger)
+        }
     }
 
     private func purchaseButton(title: String, filled: Bool, enabled: Bool, action: @escaping () -> Void) -> some View {

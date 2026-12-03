@@ -1,4 +1,3 @@
-import PostHog
 import SwiftUI
 
 @main
@@ -7,13 +6,7 @@ struct TeleprompterApp: App {
 
     init() {
         let testing = ProcessInfo.processInfo.environment["TELEPROMPTER_TESTS"] == "1"
-        if !testing {
-            let config = PostHogConfig(
-                projectToken: "phc_rc9ZCujct3omXik7Ac9nkFBoaUNfLNwTkGvqbNRx3fsy",
-                host: "https://us.i.posthog.com"
-            )
-            PostHogSDK.shared.setup(config)
-        }
+        Analytics.start(testing: testing)
         _purchases = StateObject(wrappedValue: PurchaseStore(autostart: !testing))
     }
 
