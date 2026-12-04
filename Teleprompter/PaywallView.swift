@@ -5,6 +5,7 @@ struct PaywallView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: PurchaseStore
     let onUnlocked: () -> Void
+    @State private var didUnlock = false
 
     private let privacyURL = URL(string: "https://maxhum-sudo.github.io/teleprompter/privacy.html")!
     private let termsURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
@@ -13,6 +14,11 @@ struct PaywallView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
+                    if store.isBusy {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
+                    }
                     Spacer()
                     Button("Close") { dismiss() }
                         .font(.headline)
@@ -28,7 +34,7 @@ struct PaywallView: View {
                     cadence: PurchaseCopy.payOnceCadence,
                     points: PurchaseCopy.payOncePoints,
                     filled: true,
-                    enabled: store.unlockProduct != nil
+                    enabled: store.unlockProduct != nil && !store.isBusy
                 ) {
                     buy(store.unlockProduct)
                 }
@@ -40,7 +46,7 @@ struct PaywallView: View {
                     cadence: PurchaseCopy.payMonthlyCadence,
                     points: PurchaseCopy.payMonthlyPoints,
                     filled: false,
-                    enabled: store.monthlyProduct != nil
+                    enabled: store.monthlyProduct != nil && !store.isBusy
                 ) {
                     buy(store.monthlyProduct)
                 }
@@ -54,19 +60,26 @@ struct PaywallView: View {
 
                 if store.unlockProduct == nil || store.monthlyProduct == nil {
                     Button("Try again") {
-                        Task { await store.loadProducts() }
+                        Task {
+                            store.clearStatusMessage()
+                            await store.loadProducts()
+                        }
                     }
                     .font(.headline)
+                    .disabled(store.isBusy)
+                    .opacity(store.isBusy ? 0.5 : 1)
                 }
 
                 Button("Restore Purchases") {
                     Task {
                         if await store.restore() {
-                            onUnlocked()
+                            notifyUnlocked()
                         }
                     }
                 }
                 .font(.headline)
+                .disabled(store.isBusy)
+                .opacity(store.isBusy ? 0.5 : 1)
 
                 Text(PurchaseCopy.subscriptionTerms)
                     .font(.footnote)
@@ -86,7 +99,18 @@ struct PaywallView: View {
         .foregroundStyle(.white)
         .presentationBackground(Color.black)
         .presentationDragIndicator(.visible)
-        .task { await store.loadProducts() }
+        .task {
+            store.clearStatusMessage()
+            await store.loadProducts()
+        }
+        .onDisappear {
+            store.clearStatusMessage()
+        }
+        .onChange(of: store.isUnlocked, initial: true) { _, unlocked in
+            if unlocked {
+                notifyUnlocked()
+            }
+        }
     }
 
     private func optionCard(
@@ -159,11 +183,17 @@ struct PaywallView: View {
     }
 
     private func buy(_ product: Product?) {
-        guard let product else { return }
+        guard let product, !store.isBusy else { return }
         Task {
             if await store.purchase(product) {
-                onUnlocked()
+                notifyUnlocked()
             }
         }
+    }
+
+    private func notifyUnlocked() {
+        guard !didUnlock else { return }
+        didUnlock = true
+        onUnlocked()
     }
 }

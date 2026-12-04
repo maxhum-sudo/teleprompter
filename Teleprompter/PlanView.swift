@@ -11,76 +11,95 @@ struct PlanView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Spacer()
-                Button("Close") { dismiss() }
+                HStack {
+                    if store.isBusy {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
+                    }
+                    Spacer()
+                    Button("Close") { dismiss() }
+                        .font(.headline)
+                }
+
+                switch store.entitlement {
+                case .monthly:
+                    Text("Teleprompter Monthly")
+                        .font(.largeTitle.bold())
+                    Text("You can record. This plan renews every month until you cancel it.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(PurchaseCopy.unlockDoesNotCancel)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    unlockButton
+                    manageButton
+                case .unlock:
+                    Text("Unlocked")
+                        .font(.largeTitle.bold())
+                    Text("Recording stays unlocked with your one-time purchase.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                case .both:
+                    Text("Unlocked")
+                        .font(.largeTitle.bold())
+                    Text("Recording stays unlocked with your one-time purchase. Teleprompter Monthly stays active until this paid month ends.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(PurchaseCopy.unlockDoesNotCancel)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    manageButton
+                case .none:
+                    Text("No purchase yet")
+                        .font(.largeTitle.bold())
+                    Text("After the free recording, Record offers Unlock and Teleprompter Monthly.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let statusMessage = store.statusMessage {
+                    Text(statusMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if store.entitlement == .monthly && store.unlockProduct == nil {
+                    Button("Try again") {
+                        Task {
+                            store.clearStatusMessage()
+                            await store.loadProducts()
+                        }
+                    }
                     .font(.headline)
-            }
+                    .disabled(store.isBusy)
+                    .opacity(store.isBusy ? 0.5 : 1)
+                }
 
-            switch store.entitlement {
-            case .monthly:
-                Text("Teleprompter Monthly")
-                    .font(.largeTitle.bold())
-                Text("You can record. This plan renews every month until you cancel it.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(PurchaseCopy.unlockDoesNotCancel)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                unlockButton
-                manageButton
-            case .unlock:
-                Text("Unlocked")
-                    .font(.largeTitle.bold())
-                Text("Recording stays unlocked with your one-time purchase.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            case .both:
-                Text("Unlocked")
-                    .font(.largeTitle.bold())
-                Text("Recording stays unlocked with your one-time purchase. Teleprompter Monthly stays active until this paid month ends.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(PurchaseCopy.unlockDoesNotCancel)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                manageButton
-            case .none:
-                Text("No purchase yet")
-                    .font(.largeTitle.bold())
-                Text("After the free recording, Record offers Unlock and Teleprompter Monthly.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+                Button("Restore Purchases") {
+                    Task { _ = await store.restore() }
+                }
+                .font(.headline)
+                .disabled(store.isBusy)
+                .opacity(store.isBusy ? 0.5 : 1)
 
-            if let statusMessage = store.statusMessage {
-                Text(statusMessage)
+                Text(PurchaseCopy.subscriptionTerms)
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            }
 
-            Button("Restore Purchases") {
-                Task { _ = await store.restore() }
-            }
-            .font(.headline)
-
-            Text(PurchaseCopy.subscriptionTerms)
+                HStack(spacing: 16) {
+                    Link("Privacy Policy", destination: privacyURL)
+                    Link("Terms of Use", destination: termsURL)
+                }
                 .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 16) {
-                Link("Privacy Policy", destination: privacyURL)
-                Link("Terms of Use", destination: termsURL)
-            }
-            .font(.footnote)
             }
         }
         .padding(20)
@@ -89,22 +108,30 @@ struct PlanView: View {
         .foregroundStyle(.white)
         .presentationBackground(Color.black)
         .presentationDragIndicator(.visible)
+        .task {
+            store.clearStatusMessage()
+            await store.loadProducts()
+        }
+        .onDisappear {
+            store.clearStatusMessage()
+        }
     }
 
     private var unlockButton: some View {
-        Button {
-            guard let product = store.unlockProduct else { return }
+        let enabled = store.unlockProduct != nil && !store.isBusy
+        return Button {
+            guard let product = store.unlockProduct, !store.isBusy else { return }
             Task { _ = await store.purchase(product) }
         } label: {
             Text(PurchaseCopy.unlockTitle(price: store.unlockProduct?.displayPrice))
                 .font(.headline)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
-                .background(store.unlockProduct == nil ? Color.white.opacity(0.28) : Color.white, in: RoundedRectangle(cornerRadius: 14))
-                .foregroundStyle(.black)
+                .background(enabled ? Color.white : Color.white.opacity(0.28), in: RoundedRectangle(cornerRadius: 14))
+                .foregroundStyle(Color.black.opacity(enabled ? 1 : 0.45))
         }
         .buttonStyle(.plain)
-        .disabled(store.unlockProduct == nil)
+        .disabled(!enabled)
     }
 
     private var manageButton: some View {
@@ -112,6 +139,8 @@ struct PlanView: View {
             Task { await manageSubscriptions() }
         }
         .font(.headline)
+        .disabled(store.isBusy)
+        .opacity(store.isBusy ? 0.5 : 1)
     }
 
     private func manageSubscriptions() async {
