@@ -9,8 +9,8 @@ Version
 
 Price and in-app purchases
 Set the app price to Free. The $0.99 price on the app itself charges before a recording, so remove it. Create these in App Store Connect before you submit:
-- Unlock, non-consumable, $4.99, product id com.teleprompter.mvp.unlock
-- Teleprompter Monthly, auto-renewable, $0.99 for 1 month, subscription group Teleprompter, product id com.teleprompter.mvp.monthly
+- Unlock, non-consumable, $4.99, product id Unlock
+- Teleprompter Monthly, auto-renewable, $0.99 for 1 month, subscription group Monthly, product id Monthly
 
 Subtitle (26 of 30)
 Read your script on camera
@@ -100,33 +100,31 @@ Paste the block below into App Store Connect → the version → App Review Info
 The screen recording is separate. Record it on a physical iPhone running the latest iOS, starting from a cold launch, and attach it in App Review Information. Shot list is under the notes.
 
 ---
-The app is a camera teleprompter for people who record themselves on iPhone: creators, students, presenters, and anyone reading a script to camera. The problem it solves is reading a script while looking into the lens. The script scrolls over the front camera, near the lens. The saved video is only the camera image. The words stay on the glass and are not burned into the file.
+VidTeleprompter is a camera teleprompter for iPhone that lets users read a script near the front lens while recording. The script stays on screen only and is not burned into the saved video.
 
-No login is required. A sample script is already in the editor on first launch. There is no sample file to import. The on-screen title is VidTeleprompter.
+No login or sample file is required; a sample script is preloaded on launch.
 
-1. Launch the app. While recording is locked, a sheet titled Before you record appears over the editor. It says practice can be repeated as many times as you want, the first finished recording is free to save, and that after that recording the red Record button requires a purchase. The choices named are Unlock, paid once, and Teleprompter Monthly, which renews until cancelled. Tap I understand. Dragging the sheet does not dismiss it. The sheet does not appear again after that tap.
-2. The editor is then visible. The title is VidTeleprompter. The text under the title is: Paste your script into the text box below by long pressing. The script scrolls over the front camera while you record. After recording, you can save the video or retake it. The text box contains the sample script.
-3. Allow Camera and Microphone when iOS asks. Camera is required to record. If Microphone is denied, the app still records and shows that the video will be silent.
-4. Edit the script if you want, then tap Start. Start stays off until the script has text. Start also stays off while the acknowledgement sheet is up.
-5. The front camera fills the screen. The script sits near the top, close to the lens.
-6. Before recording, use Speed and Size. Tap Play to scroll, or drag the script to move through it. Dragging pauses the scroll. The curved arrow returns to the start.
-7. Tap the red Record button. A 3-2-1 countdown plays, then recording starts and the script scrolls. Tap the stop square, or Close, to finish. Tapping Record or Close during the countdown cancels it.
-8. Playback appears. Tap Save to Photos and allow adding to Photos, or tap Share. Record again returns to the prompter. Close returns to the editor. Closing without saving discards that take. The script, size, and speed stay on the device.
+Review steps:
+1. Launch the app. While locked, a non-dismissible "Before you record" sheet explains that practice is free, the first finished recording is free to save, and subsequent recordings require Unlock (one-time) or Teleprompter Monthly (auto-renewing). Tap "I understand" (it does not reappear after that).
+2. The editor ("VidTeleprompter") shows paste instructions and the sample script. Tap Start (disabled until the script has text and terms are acknowledged).
+3. Allow Camera and Microphone when prompted. Camera is required; if Microphone is denied, silent recording still works with a notice.
+4. On the prompter, test Speed, Size, Play, dragging the script (pauses scroll), and the curved arrow (back to start).
+5. Tap the red Record button. A 3-2-1 countdown plays, then recording and scrolling begin. Tap Stop or Close to finish (or cancel during countdown).
+6. On playback, tap Save to Photos (allow add-only Photos access) or Share. "Record again" returns to the prompter; "Close" returns to the editor and discards unsaved takes.
 
-Purchases use Apple In-App Purchase. The app sends product events to PostHog: the first recording started, the first recording finished, and each paywall view, plus ordinary app lifecycle events. There is no account system, advertising, or AI service. Camera, microphone, saving to Photos, and purchases use Apple frameworks. PostHog is the analytics SDK. The script and settings stay on the device.
+Privacy & SDKs: Scripts, videos, and settings stay on device. Apple frameworks handle camera, mic, Photos, and purchases. PostHog is the only third-party SDK and receives first recording started/completed, paywall views, and standard app lifecycle events. No accounts, ads, AI services, or UGC/social sharing (account deletion and content reporting are N/A).
 
-Account registration, login, and account deletion: not applicable. The app does not create accounts.
-User-generated content shared with other people: none. There is no feed, profile, or social feature, so there is no reporting or blocking mechanism.
-Paid content and In-App Purchase: the download is free. Practice is free. The first finished recording is free, including save and share. The next tap on Record shows the paywall ("Keep recording") with two purchase cards: Pay once — Unlock for $4.99, a one-time purchase (com.teleprompter.mvp.unlock), and Pay monthly — Teleprompter Monthly for $0.99 / month, which renews each month (com.teleprompter.mvp.monthly). Below those cards are Restore Purchases, the auto-renewal subscription terms, the Privacy Policy link, and the Terms of Use link. The sheet does not say the first recording is still free. To reach it, record once, stop, return to the prompter, and tap Record again. Use a Sandbox Apple Account to complete a purchase. After the purchase, the sheet closes. Tap Record again to start the next recording. The purchase does not start recording by itself.
+In-App Purchases & Paywall: Free download, unlimited practice, and first finished recording (save/share included) are free. After finishing one recording, tapping Record opens the "Keep recording" paywall with two cards:
+- Pay once — Unlock ($4.99, one-time, product ID: Unlock)
+- Pay monthly — Teleprompter Monthly ($0.99/month, auto-renewing, product ID: Monthly)
+Below the cards are Restore Purchases, auto-renewal terms, Privacy Policy, and Terms of Use. Complete a purchase with a Sandbox Apple Account; the sheet closes, and tapping Record starts the next take (purchasing does not auto-start recording).
 
-Plan screen (shown via the "Plan" button on the editor and on the prompter once unlocked):
-- One-time Unlock only: shows "Unlocked" ("Recording stays unlocked with your one-time purchase."), Restore Purchases, subscription terms, and Privacy Policy / Terms of Use links. No upgrade or Manage Subscription button appears.
-- Teleprompter Monthly only: shows "Teleprompter Monthly" ("You can record. This plan renews every month until you cancel it."), a notice that buying Unlock does not auto-cancel Teleprompter Monthly and there is no refund, the one-time Unlock purchase button ("Unlock for $4.99, one-time purchase"), and a Manage Subscription button (which opens Apple's Manage Subscriptions sheet).
-- Unlock purchased while Teleprompter Monthly is still active: shows "Unlocked" ("Recording stays unlocked with your one-time purchase. Teleprompter Monthly stays active until this paid month ends.") plus the no-auto-cancel notice. The Unlock purchase button is hidden, and Manage Subscription stays available until the paid month expires (after which the screen shows the One-time Unlock state above).
+Plan screen ("Plan" button on editor and prompter once unlocked):
+- Unlock only: shows "Unlocked" (one-time purchase), Restore Purchases, terms, and links; no upgrade or Manage Subscription button.
+- Teleprompter Monthly only: shows "Teleprompter Monthly", a notice that buying Unlock does not auto-cancel Monthly (no refund), the one-time Unlock purchase button, and Manage Subscription.
+- Unlock bought while Monthly is active: shows "Unlocked" and notes Monthly stays active until the paid month ends; hides the Unlock button and keeps Manage Subscription until expiry.
 
-The app functions the same in every region. There is no region-locked feature, content, or remote configuration.
-
-The app is not in a regulated industry and does not include protected third-party material. The only text on first launch is our sample script, plus the acknowledgement sheet.
+No region-locked features, remote config, regulated content, or third-party copyrighted material.
 ---
 
 Screen recording shot list (physical iPhone, latest iOS, start with the app closed):
@@ -137,7 +135,7 @@ Screen recording shot list (physical iPhone, latest iOS, start with the app clos
 5. On playback, tap Save to Photos and allow Photos access, then show the Saved state. Optionally open Share and dismiss it.
 6. Tap Close to return to the editor. The acknowledgement sheet does not return.
 7. Tap Start again and move the script. No purchase appears.
-8. Tap Record. The paywall appears instead of a countdown. The two cards offer Pay once (Unlock, $4.99 one-time purchase, com.teleprompter.mvp.unlock) and Pay monthly (Teleprompter Monthly, $0.99 / month, com.teleprompter.mvp.monthly), followed by Restore Purchases, the renewal terms, Privacy Policy, and Terms of Use.
+8. Tap Record. The paywall appears instead of a countdown. The two cards offer Pay once (Unlock, $4.99 one-time purchase, product ID: Unlock) and Pay monthly (Teleprompter Monthly, $0.99 / month, product ID: Monthly), followed by Restore Purchases, the renewal terms, Privacy Policy, and Terms of Use.
 9. Complete a sandbox purchase. The sheet closes. Tap Record to start the second recording.
 
 Do not include account or content-reporting steps. Those features are not in the app. Include the acknowledgement and the paywall steps above.

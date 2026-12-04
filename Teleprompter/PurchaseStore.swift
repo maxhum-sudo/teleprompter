@@ -22,8 +22,8 @@ enum RecordingEntitlement: Equatable {
 
 @MainActor
 final class PurchaseStore: ObservableObject {
-    static let unlockID = "com.teleprompter.mvp.unlock"
-    static let monthlyID = "com.teleprompter.mvp.monthly"
+    static let unlockID = "Unlock"
+    static let monthlyID = "Monthly"
 
     @Published private(set) var unlockProduct: Product?
     @Published private(set) var monthlyProduct: Product?

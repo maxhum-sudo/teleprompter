@@ -15,7 +15,7 @@
           "locale" : "en_US"
         }
       ],
-      "productID" : "com.teleprompter.mvp.unlock",
+      "productID" : "Unlock",
       "referenceName" : "Unlock",
       "type" : "NonConsumable"
     }
@@ -101,7 +101,7 @@
               "locale" : "en_US"
             }
           ],
-          "productID" : "com.teleprompter.mvp.monthly",
+          "productID" : "Monthly",
           "recurringSubscriptionPeriod" : "P1M",
           "referenceName" : "Teleprompter Monthly",
           "subscriptionGroupID" : "2000000001",
