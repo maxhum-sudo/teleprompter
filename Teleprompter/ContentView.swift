@@ -508,6 +508,7 @@ struct StageView: View {
                 camera.finishedURL = nil
                 stage.setScroll(0)
             } onClose: {
+                camera.stop()
                 camera.finishedURL = nil
                 onClose()
             }
