@@ -4,15 +4,14 @@ import UIKit
 enum PortraitVideoAngle {
     /// Picks the rotation that keeps video upright in this portrait-locked app.
     ///
-    /// `relativeToPortrait` is the static angle for portrait, including 0 when the
-    /// sensor is already upright. Horizon angles follow gravity, so 0 and 180 are
-    /// landscape and would lay the picture on its side while the interface stays portrait.
+    /// `relativeToPortrait` is the static angle for portrait on iOS 27+, including 0
+    /// when the sensor is already upright. On iOS 17–26, horizon angles follow gravity,
+    /// so landscape (0 / 180) would lay the picture on its side and upside-down (270)
+    /// would flip it 180° relative to the portrait-locked UI; 90 keeps iPhone front
+    /// cameras upright in portrait.
     static func resolve(relativeToPortrait: CGFloat?, horizonLevel: CGFloat) -> CGFloat {
         if let relativeToPortrait {
             return relativeToPortrait
-        }
-        if horizonLevel == 90 || horizonLevel == 270 {
-            return horizonLevel
         }
         return 90
     }
@@ -39,13 +38,8 @@ enum CameraGate {
     case missing
 }
 
-/// Orders audio-session changes without calling `setActive` on the main thread.
-///
-/// `deinit` and `stop()` run on the main thread, and `sessionQueue.sync` can
-/// execute on that caller. That synchronous call is what iOS warns about.
-/// On iOS 27 the work uses `activate` and `deactivate`, which return immediately.
-/// The next change waits until the completion runs, and the completion is not
-/// waited for on the main thread or the capture queue.
+/// Serializes audio-session changes off the main thread and guards deactivation
+/// with ownership tokens so a stale recorder cannot deactivate a newer session.
 private final class Once {
     private var claimed = false
 
@@ -56,76 +50,135 @@ private final class Once {
     }
 }
 
-private enum AudioSessionControl {
-    private static let queue = DispatchQueue(label: "teleprompter.audio-session")
-    private static var pending: [(@escaping () -> Void) -> Void] = []
-    private static var busy = false
+final class AudioSessionCoordinator {
+    typealias Token = UInt64
+    typealias ActivateAction = (@escaping (Bool) -> Void) -> Void
+    typealias DeactivateAction = (@escaping () -> Void) -> Void
 
-    static func deactivate() {
-        enqueue { done in
-            let session = AVAudioSession.sharedInstance()
-            if #available(iOS 27.0, *) {
-                session.deactivate(options: [.notifyOthersOnDeactivation]) { _, _ in
-                    done()
-                }
-            } else {
-                try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+    private let queue = DispatchQueue(label: "teleprompter.audio-session")
+    private let stateLock = NSLock()
+    private var nextToken: Token = 0
+    private var activeToken: Token?
+    private var pending: [(@escaping () -> Void) -> Void] = []
+    private var busy = false
+
+    private let performActivate: ActivateAction
+    private let performDeactivate: DeactivateAction
+
+    init(
+        performActivate: @escaping ActivateAction,
+        performDeactivate: @escaping DeactivateAction
+    ) {
+        self.performActivate = performActivate
+        self.performDeactivate = performDeactivate
+    }
+
+    @discardableResult
+    func activate(completion: @escaping (Bool) -> Void) -> Token {
+        stateLock.lock()
+        nextToken &+= 1
+        if nextToken == 0 { nextToken = 1 }
+        let token = nextToken
+        activeToken = token
+        stateLock.unlock()
+
+        enqueue { [performActivate] done in
+            performActivate { succeeded in
                 done()
+                completion(succeeded)
+            }
+        }
+        return token
+    }
+
+    func deactivate(token: Token, completion: (() -> Void)? = nil) {
+        enqueue { [weak self, performDeactivate] done in
+            guard let self else {
+                done()
+                completion?()
+                return
+            }
+            guard self.claimDeactivation(for: token) else {
+                done()
+                completion?()
+                return
+            }
+            performDeactivate {
+                done()
+                completion?()
             }
         }
     }
 
-    static func activate(completion: @escaping (Bool) -> Void) {
-        enqueue { done in
+    private func claimDeactivation(for token: Token) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard activeToken == token else { return false }
+        activeToken = nil
+        return true
+    }
+
+    private func enqueue(_ operation: @escaping (@escaping () -> Void) -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.pending.append(operation)
+            self.pump()
+        }
+    }
+
+    private func pump() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard !busy, !pending.isEmpty else { return }
+        busy = true
+        let operation = pending.removeFirst()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let finish = Once()
+            operation {
+                self?.queue.async { [weak self] in
+                    guard let self, finish.claim() else { return }
+                    self.busy = false
+                    self.pump()
+                }
+            }
+        }
+    }
+}
+
+private enum AudioSessionControl {
+    static let shared = AudioSessionCoordinator(
+        performActivate: { completion in
             let session = AVAudioSession.sharedInstance()
             do {
                 try session.setCategory(.playAndRecord, mode: .videoRecording, options: [.defaultToSpeaker])
             } catch {
-                done()
                 completion(false)
                 return
             }
             if #available(iOS 27.0, *) {
                 session.activate(options: []) { activated, error in
-                    done()
                     completion(activated && error == nil)
                 }
             } else {
                 do {
                     try session.setActive(true)
-                    done()
                     completion(true)
                 } catch {
-                    done()
                     completion(false)
                 }
             }
-        }
-    }
-
-    private static func enqueue(_ operation: @escaping (@escaping () -> Void) -> Void) {
-        queue.async {
-            pending.append(operation)
-            pump()
-        }
-    }
-
-    private static func pump() {
-        dispatchPrecondition(condition: .onQueue(queue))
-        guard !busy, !pending.isEmpty else { return }
-        busy = true
-        let operation = pending.removeFirst()
-        DispatchQueue.global(qos: .userInitiated).async {
-            let finish = Once()
-            operation {
-                queue.async {
-                    guard finish.claim() else { return }
-                    busy = false
-                    pump()
+        },
+        performDeactivate: { completion in
+            let session = AVAudioSession.sharedInstance()
+            if #available(iOS 27.0, *) {
+                session.deactivate(options: [.notifyOthersOnDeactivation]) { _, _ in
+                    completion()
                 }
+            } else {
+                try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+                completion()
             }
         }
-    }
+    )
 }
 
 final class CameraRecorder: NSObject, ObservableObject {
@@ -134,22 +187,51 @@ final class CameraRecorder: NSObject, ObservableObject {
     @Published var audioDenied = false
     @Published var isRecording = false
     @Published var startedAt: Date?
-    @Published var finishedURL: URL?
+    @Published var finishedURL: URL? {
+        didSet {
+            guard !suppressReviewResume, oldValue != nil, finishedURL == nil else { return }
+            resumeFromReview()
+        }
+    }
     @Published private(set) var acceptedStartCount = 0
     @Published var errorMessage: String?
     @Published private(set) var videoDevice: AVCaptureDevice?
 
     private let sessionQueue = DispatchQueue(label: "teleprompter.session")
-    private let sessionQueueKey = DispatchSpecificKey<UInt8>()
     private let movieOutput = AVCaptureMovieFileOutput()
+    private let audioSession: AudioSessionCoordinator
+    private let audioAuthorizationStatus: () -> AVAuthorizationStatus
+    private let hasAudioInputOverride: (() -> Bool)?
     private var didRequestStart = false
     private var wantsRunning = false
+    private var isReviewing = false
+    private var audioActivated = false
+    private var audioSessionToken: AudioSessionCoordinator.Token?
+    private var suppressReviewResume = false
     private var captureDevice: AVCaptureDevice?
     private var captureAngle: CGFloat = 90
 
-    override init() {
+    var isSessionPausedForReview: Bool {
+        sessionQueue.sync { isReviewing }
+    }
+
+    convenience override init() {
+        self.init(
+            audioSession: AudioSessionControl.shared,
+            audioAuthorizationStatus: { AVCaptureDevice.authorizationStatus(for: .audio) }
+        )
+    }
+
+    init(
+        audioSession: AudioSessionCoordinator,
+        audioAuthorizationStatus: @escaping () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) },
+        hasAudioInput: (() -> Bool)? = nil
+    ) {
+        self.audioSession = audioSession
+        self.audioAuthorizationStatus = audioAuthorizationStatus
+        self.hasAudioInputOverride = hasAudioInput
         super.init()
-        sessionQueue.setSpecific(key: sessionQueueKey, value: 1)
+        session.automaticallyConfiguresApplicationAudioSession = false
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(sessionDidStart), name: .AVCaptureSessionDidStartRunning, object: session)
         center.addObserver(self, selector: #selector(sessionRuntimeError), name: .AVCaptureSessionRuntimeError, object: session)
@@ -159,17 +241,21 @@ final class CameraRecorder: NSObject, ObservableObject {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
-        let halt = {
-            if self.session.isRunning {
-                self.session.stopRunning()
+        let session = self.session
+        let movieOutput = self.movieOutput
+        let audioSession = self.audioSession
+        let audioToken = self.audioSessionToken
+        sessionQueue.async {
+            if movieOutput.isRecording {
+                movieOutput.stopRecording()
+            }
+            if session.isRunning {
+                session.stopRunning()
+            }
+            if let audioToken {
+                audioSession.deactivate(token: audioToken)
             }
         }
-        if DispatchQueue.getSpecific(key: sessionQueueKey) != nil {
-            halt()
-        } else {
-            sessionQueue.sync(execute: halt)
-        }
-        AudioSessionControl.deactivate()
     }
 
     func start() {
@@ -186,15 +272,10 @@ final class CameraRecorder: NSObject, ObservableObject {
     }
 
     func stop() {
-        if DispatchQueue.getSpecific(key: sessionQueueKey) != nil {
-            wantsRunning = false
-            haltSession(releaseAudio: true)
-        } else {
-            sessionQueue.sync { [weak self] in
-                guard let self else { return }
-                self.wantsRunning = false
-                self.haltSession(releaseAudio: true)
-            }
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.wantsRunning = false
+            self.haltSession(releaseAudio: true)
         }
     }
 
@@ -202,16 +283,20 @@ final class CameraRecorder: NSObject, ObservableObject {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("Teleprompter-\(UUID().uuidString).mov")
         try? FileManager.default.removeItem(at: url)
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
             self.isRecording = true
             self.startedAt = Date()
+            self.suppressReviewResume = true
             self.finishedURL = nil
+            self.suppressReviewResume = false
             self.errorMessage = nil
         }
         sessionQueue.async { [weak self] in
             guard let self else { return }
             guard self.session.isRunning, !self.movieOutput.isRecording else {
-                DispatchQueue.main.async {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
                     self.isRecording = false
                     self.startedAt = nil
                     self.errorMessage = "The camera isn't ready."
@@ -234,61 +319,93 @@ final class CameraRecorder: NSObject, ObservableObject {
         PortraitVideoAngle.angle(for: device, previewLayer: nil)
     }
 
+    func activateAudioForSession(reportError: Bool, completion: @escaping () -> Void = {}) {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.wantsRunning = true
+            self.activateAudio(reportError: reportError, then: completion)
+        }
+    }
+
+    private var hasAudioInput: Bool {
+        if let hasAudioInputOverride {
+            return hasAudioInputOverride()
+        }
+        return session.inputs.contains { input in
+            (input as? AVCaptureDeviceInput)?.device.hasMediaType(.audio) == true
+        }
+    }
+
+    private func resumeFromReview() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.isReviewing = false
+            self.startSessionIfNeeded()
+        }
+    }
+
     private func requestAccessThenConfigure() {
         let videoStatus = AVCaptureDevice.authorizationStatus(for: .video)
-        let audioStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        let audioStatus = audioAuthorizationStatus()
 
         let proceed = { [weak self] in
-            self?.sessionQueue.async {
+            self?.sessionQueue.async { [weak self] in
                 self?.configureSession()
             }
         }
 
         if videoStatus == .notDetermined || audioStatus == .notDetermined {
-            AVCaptureDevice.requestAccess(for: .video) { videoGranted in
-                AVCaptureDevice.requestAccess(for: .audio) { audioGranted in
-                    DispatchQueue.main.async {
-                        self.audioDenied = !audioGranted
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] videoGranted in
+                guard let self else { return }
+                AVCaptureDevice.requestAccess(for: .audio) { [weak self] audioGranted in
+                    DispatchQueue.main.async { [weak self] in
+                        self?.audioDenied = !audioGranted
                     }
                     if videoGranted {
                         proceed()
                     } else {
-                        self.sessionQueue.async {
-                            self.wantsRunning = false
+                        self?.sessionQueue.async { [weak self] in
+                            self?.wantsRunning = false
                         }
-                        DispatchQueue.main.async { self.gate = .denied }
+                        DispatchQueue.main.async { [weak self] in
+                            self?.gate = .denied
+                        }
                     }
                 }
             }
             return
         }
 
-        DispatchQueue.main.async {
-            self.audioDenied = audioStatus != .authorized
+        DispatchQueue.main.async { [weak self] in
+            self?.audioDenied = audioStatus != .authorized
         }
         if videoStatus == .authorized {
             configureSession()
         } else {
             wantsRunning = false
-            DispatchQueue.main.async { self.gate = .denied }
+            DispatchQueue.main.async { [weak self] in
+                self?.gate = .denied
+            }
         }
     }
 
     private func configureSession() {
-        guard wantsRunning else { return }
+        guard wantsRunning, !isReviewing else { return }
         activateAudio(reportError: true) { [weak self] in
             self?.installInputs()
         }
     }
 
     private func installInputs() {
-        guard wantsRunning else { return }
+        guard wantsRunning, !isReviewing else { return }
         session.beginConfiguration()
         defer { session.commitConfiguration() }
 
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else {
             wantsRunning = false
-            DispatchQueue.main.async { self.gate = .missing }
+            DispatchQueue.main.async { [weak self] in
+                self?.gate = .missing
+            }
             return
         }
         captureDevice = device
@@ -297,31 +414,38 @@ final class CameraRecorder: NSObject, ObservableObject {
             let videoInput = try AVCaptureDeviceInput(device: device)
             guard session.canAddInput(videoInput) else {
                 wantsRunning = false
-                DispatchQueue.main.async { self.gate = .missing }
+                DispatchQueue.main.async { [weak self] in
+                    self?.gate = .missing
+                }
                 return
             }
             session.addInput(videoInput)
         } catch {
             wantsRunning = false
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
                 self.gate = .missing
                 self.errorMessage = error.localizedDescription
             }
             return
         }
 
-        if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+        if audioAuthorizationStatus() == .authorized,
            let mic = AVCaptureDevice.default(for: .audio),
            let audioInput = try? AVCaptureDeviceInput(device: mic),
            session.canAddInput(audioInput) {
             session.addInput(audioInput)
         } else {
-            DispatchQueue.main.async { self.audioDenied = true }
+            DispatchQueue.main.async { [weak self] in
+                self?.audioDenied = true
+            }
         }
 
         guard session.canAddOutput(movieOutput) else {
             wantsRunning = false
-            DispatchQueue.main.async { self.gate = .missing }
+            DispatchQueue.main.async { [weak self] in
+                self?.gate = .missing
+            }
             return
         }
         session.addOutput(movieOutput)
@@ -333,7 +457,9 @@ final class CameraRecorder: NSObject, ObservableObject {
         }
 
         applyMovieConnectionSettings()
-        DispatchQueue.main.async { self.videoDevice = device }
+        DispatchQueue.main.async { [weak self] in
+            self?.videoDevice = device
+        }
 
         sessionQueue.async { [weak self] in
             self?.startSessionIfNeeded()
@@ -341,13 +467,13 @@ final class CameraRecorder: NSObject, ObservableObject {
     }
 
     private func startSessionIfNeeded() {
-        guard wantsRunning, !session.inputs.isEmpty else { return }
-        if session.isRunning {
+        guard wantsRunning, !isReviewing, !session.inputs.isEmpty else { return }
+        if session.isRunning, audioActivated || audioAuthorizationStatus() != .authorized || !hasAudioInput {
             publishReady()
             return
         }
         activateAudio(reportError: false) { [weak self] in
-            guard let self, self.wantsRunning, !self.session.inputs.isEmpty else { return }
+            guard let self, self.wantsRunning, !self.isReviewing, !self.session.inputs.isEmpty else { return }
             if !self.session.isRunning {
                 self.session.startRunning()
                 self.applyMovieConnectionSettings()
@@ -363,32 +489,54 @@ final class CameraRecorder: NSObject, ObservableObject {
     /// that early check. The started notification is the signal that recording
     /// can be enabled.
     private func publishReady() {
-        DispatchQueue.main.async { self.gate = .ready }
+        DispatchQueue.main.async { [weak self] in
+            self?.gate = .ready
+        }
     }
 
     @objc private func sessionDidStart() {
         sessionQueue.async { [weak self] in
-            guard let self, self.wantsRunning else { return }
+            guard let self, self.wantsRunning, !self.isReviewing else { return }
             self.publishReady()
         }
     }
 
     private func activateAudio(reportError: Bool, then: @escaping () -> Void) {
-        AudioSessionControl.activate { [weak self] succeeded in
+        guard audioAuthorizationStatus() == .authorized else {
+            audioActivated = false
+            DispatchQueue.main.async { [weak self] in
+                self?.audioDenied = true
+            }
+            guard wantsRunning, !isReviewing else { return }
+            then()
+            return
+        }
+
+        let token = audioSession.activate { [weak self] succeeded in
             guard let self else { return }
-            self.sessionQueue.async {
-                if !succeeded {
-                    DispatchQueue.main.async {
+            self.sessionQueue.async { [weak self] in
+                guard let self else { return }
+                self.audioActivated = succeeded
+                guard self.wantsRunning, !self.isReviewing else { return }
+                if succeeded {
+                    if self.audioAuthorizationStatus() == .authorized && self.hasAudioInput {
+                        DispatchQueue.main.async { [weak self] in
+                            self?.audioDenied = false
+                        }
+                    }
+                } else {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
                         self.audioDenied = true
                         if reportError {
                             self.errorMessage = "The microphone could not be started."
                         }
                     }
                 }
-                guard self.wantsRunning else { return }
                 then()
             }
         }
+        audioSessionToken = token
     }
 
     private func applyMovieConnectionSettings() {
@@ -413,7 +561,11 @@ final class CameraRecorder: NSObject, ObservableObject {
             session.stopRunning()
         }
         if releaseAudio {
-            AudioSessionControl.deactivate()
+            audioActivated = false
+            if let token = audioSessionToken {
+                audioSessionToken = nil
+                audioSession.deactivate(token: token)
+            }
         }
     }
 
@@ -444,8 +596,8 @@ extension CameraRecorder: AVCaptureFileOutputRecordingDelegate {
         didStartRecordingTo fileURL: URL,
         from connections: [AVCaptureConnection]
     ) {
-        DispatchQueue.main.async {
-            self.acceptedStartCount += 1
+        DispatchQueue.main.async { [weak self] in
+            self?.acceptedStartCount += 1
         }
     }
 
@@ -461,7 +613,15 @@ extension CameraRecorder: AVCaptureFileOutputRecordingDelegate {
         } else {
             finishedOK = true
         }
-        DispatchQueue.main.async {
+        if finishedOK {
+            sessionQueue.async { [weak self] in
+                guard let self else { return }
+                self.isReviewing = true
+                self.haltSession(releaseAudio: false)
+            }
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
             self.isRecording = false
             self.startedAt = nil
             if finishedOK {

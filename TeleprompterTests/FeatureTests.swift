@@ -232,7 +232,11 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(PortraitVideoAngle.resolve(relativeToPortrait: nil, horizonLevel: 0), 90)
         XCTAssertEqual(PortraitVideoAngle.resolve(relativeToPortrait: nil, horizonLevel: 180), 90)
         XCTAssertEqual(PortraitVideoAngle.resolve(relativeToPortrait: nil, horizonLevel: 90), 90)
-        XCTAssertEqual(PortraitVideoAngle.resolve(relativeToPortrait: nil, horizonLevel: 270), 270)
+        XCTAssertEqual(
+            PortraitVideoAngle.resolve(relativeToPortrait: nil, horizonLevel: 270),
+            90,
+            "Holding the phone upside-down on iOS 17–26 must stay upright in this portrait-locked app."
+        )
         XCTAssertEqual(PortraitVideoAngle.resolve(relativeToPortrait: 90, horizonLevel: 180), 90)
         XCTAssertEqual(PortraitVideoAngle.resolve(relativeToPortrait: 270, horizonLevel: 0), 270)
         XCTAssertEqual(
@@ -240,6 +244,270 @@ final class FeatureTests: XCTestCase {
             0,
             "A camera whose sensor is already upright in portrait must not be turned on its side."
         )
+    }
+
+    func testCameraRecorderDisablesAutomaticAudioSessionConfiguration() {
+        let recorder = CameraRecorder()
+        XCTAssertFalse(recorder.session.automaticallyConfiguresApplicationAudioSession)
+    }
+
+    func testAudioSessionCoordinatorIgnoresStaleAndDuplicateDeactivations() async {
+        let activateCount = LockedValue(0)
+        let deactivateCount = LockedValue(0)
+        let coordinator = AudioSessionCoordinator(
+            performActivate: { completion in
+                activateCount.withValue { $0 += 1 }
+                completion(true)
+            },
+            performDeactivate: { completion in
+                deactivateCount.withValue { $0 += 1 }
+                completion()
+            }
+        )
+
+        let firstDone = LockedValue(false)
+        let firstToken = coordinator.activate { _ in firstDone.value = true }
+        let activatedFirst = await until(timeout: 2) { firstDone.value }
+        XCTAssertTrue(activatedFirst)
+
+        let secondDone = LockedValue(false)
+        let secondToken = coordinator.activate { _ in secondDone.value = true }
+        let activatedSecond = await until(timeout: 2) { secondDone.value }
+        XCTAssertTrue(activatedSecond)
+        XCTAssertEqual(activateCount.value, 2)
+
+        let staleDone = LockedValue(false)
+        coordinator.deactivate(token: firstToken) { staleDone.value = true }
+        let finishedStale = await until(timeout: 2) { staleDone.value }
+        XCTAssertTrue(finishedStale)
+        XCTAssertEqual(deactivateCount.value, 0, "A stale token must not deactivate a newer recorder's audio session.")
+
+        let currentDone = LockedValue(false)
+        coordinator.deactivate(token: secondToken) { currentDone.value = true }
+        let finishedCurrent = await until(timeout: 2) { currentDone.value }
+        XCTAssertTrue(finishedCurrent)
+        XCTAssertEqual(deactivateCount.value, 1)
+
+        let duplicateDone = LockedValue(false)
+        coordinator.deactivate(token: secondToken) { duplicateDone.value = true }
+        let finishedDuplicate = await until(timeout: 2) { duplicateDone.value }
+        XCTAssertTrue(finishedDuplicate)
+        XCTAssertEqual(deactivateCount.value, 1, "Deactivating the same token twice must only deactivate once.")
+    }
+
+    func testAudioSessionCoordinatorSkipsQueuedDeactivationWhenNewerActivationArrives() async {
+        let pendingActivations = LockedValue<[(Bool) -> Void]>([])
+        let deactivateCount = LockedValue(0)
+        let coordinator = AudioSessionCoordinator(
+            performActivate: { completion in
+                pendingActivations.withValue { $0.append(completion) }
+            },
+            performDeactivate: { completion in
+                deactivateCount.withValue { $0 += 1 }
+                completion()
+            }
+        )
+
+        let firstToken = coordinator.activate { _ in }
+        let firstQueued = await until(timeout: 2) { pendingActivations.value.count == 1 }
+        XCTAssertTrue(firstQueued)
+
+        let staleDeactivateDone = LockedValue(false)
+        coordinator.deactivate(token: firstToken) { staleDeactivateDone.value = true }
+
+        let secondActivated = LockedValue(false)
+        let secondToken = coordinator.activate { _ in secondActivated.value = true }
+
+        let finishFirst = pendingActivations.withValue { $0.first }
+        finishFirst?(true)
+
+        let secondStarted = await until(timeout: 2) {
+            staleDeactivateDone.value && pendingActivations.value.count == 2
+        }
+        XCTAssertTrue(secondStarted)
+        XCTAssertEqual(deactivateCount.value, 0)
+
+        let finishSecond = pendingActivations.withValue { $0.last }
+        finishSecond?(true)
+        let completedSecond = await until(timeout: 2) { secondActivated.value }
+        XCTAssertTrue(completedSecond)
+        XCTAssertEqual(deactivateCount.value, 0)
+
+        let finalDeactivateDone = LockedValue(false)
+        coordinator.deactivate(token: secondToken) { finalDeactivateDone.value = true }
+        let finishedFinal = await until(timeout: 2) { finalDeactivateDone.value }
+        XCTAssertTrue(finishedFinal)
+        XCTAssertEqual(deactivateCount.value, 1)
+    }
+
+    func testCameraRecorderStopAndDeinitRespectAudioOwnershipAndAvoidDoubleDeactivation() async {
+        let activateCount = LockedValue(0)
+        let deactivateCount = LockedValue(0)
+        let coordinator = AudioSessionCoordinator(
+            performActivate: { completion in
+                activateCount.withValue { $0 += 1 }
+                completion(true)
+            },
+            performDeactivate: { completion in
+                deactivateCount.withValue { $0 += 1 }
+                completion()
+            }
+        )
+
+        var unused: CameraRecorder? = CameraRecorder(
+            audioSession: coordinator,
+            audioAuthorizationStatus: { .authorized },
+            hasAudioInput: { true }
+        )
+        unused?.stop()
+        unused = nil
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(deactivateCount.value, 0)
+
+        var first: CameraRecorder? = CameraRecorder(
+            audioSession: coordinator,
+            audioAuthorizationStatus: { .authorized },
+            hasAudioInput: { true }
+        )
+        let firstReady = LockedValue(false)
+        first?.activateAudioForSession(reportError: false) { firstReady.value = true }
+        let activatedFirst = await until(timeout: 2) { firstReady.value }
+        XCTAssertTrue(activatedFirst)
+        XCTAssertEqual(activateCount.value, 1)
+
+        var second: CameraRecorder? = CameraRecorder(
+            audioSession: coordinator,
+            audioAuthorizationStatus: { .authorized },
+            hasAudioInput: { true }
+        )
+        let secondReady = LockedValue(false)
+        second?.activateAudioForSession(reportError: false) { secondReady.value = true }
+        let activatedSecond = await until(timeout: 2) { secondReady.value }
+        XCTAssertTrue(activatedSecond)
+        XCTAssertEqual(activateCount.value, 2)
+
+        first = nil
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(
+            deactivateCount.value,
+            0,
+            "Deallocating a dismissed recorder after a new stage started must not deactivate the active audio session."
+        )
+
+        second?.stop()
+        let deactivatedOnce = await until(timeout: 2) { deactivateCount.value == 1 }
+        XCTAssertTrue(deactivatedOnce)
+
+        second = nil
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(deactivateCount.value, 1, "Deinit after stop() must not deactivate audio a second time.")
+    }
+
+    func testAudioActivationIsSkippedWhenMicrophonePermissionIsDeniedOrRestricted() async {
+        for status in [AVAuthorizationStatus.denied, AVAuthorizationStatus.restricted] {
+            let activateCount = LockedValue(0)
+            let coordinator = AudioSessionCoordinator(
+                performActivate: { completion in
+                    activateCount.withValue { $0 += 1 }
+                    completion(true)
+                },
+                performDeactivate: { $0() }
+            )
+            let recorder = CameraRecorder(
+                audioSession: coordinator,
+                audioAuthorizationStatus: { status },
+                hasAudioInput: { false }
+            )
+            let continued = LockedValue(false)
+            recorder.activateAudioForSession(reportError: true) { continued.value = true }
+            let settled = await until(timeout: 2) { continued.value && recorder.audioDenied }
+            XCTAssertTrue(settled)
+            XCTAssertEqual(activateCount.value, 0)
+            XCTAssertNil(recorder.errorMessage)
+            recorder.stop()
+        }
+    }
+
+    func testAudioDeniedResetsAfterTransientFailureOnlyWhenAudioInputIsPresent() async {
+        let shouldSucceed = LockedValue(false)
+        let hasMicInput = LockedValue(true)
+        let coordinator = AudioSessionCoordinator(
+            performActivate: { completion in
+                completion(shouldSucceed.value)
+            },
+            performDeactivate: { $0() }
+        )
+        let recorder = CameraRecorder(
+            audioSession: coordinator,
+            audioAuthorizationStatus: { .authorized },
+            hasAudioInput: { hasMicInput.value }
+        )
+
+        recorder.activateAudioForSession(reportError: true)
+        let failed = await until(timeout: 2) {
+            recorder.audioDenied && recorder.errorMessage == "The microphone could not be started."
+        }
+        XCTAssertTrue(failed)
+
+        shouldSucceed.value = true
+        hasMicInput.value = false
+        let noInputDone = LockedValue(false)
+        recorder.activateAudioForSession(reportError: false) { noInputDone.value = true }
+        let completedWithoutInput = await until(timeout: 2) { noInputDone.value }
+        XCTAssertTrue(completedWithoutInput)
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(recorder.audioDenied, "audioDenied must stay true when no audio input is attached.")
+
+        hasMicInput.value = true
+        recorder.activateAudioForSession(reportError: false)
+        let recovered = await until(timeout: 2) { !recorder.audioDenied }
+        XCTAssertTrue(recovered, "audioDenied must clear once activation succeeds with mic authorization and an audio input.")
+        recorder.stop()
+    }
+
+    func testCameraRecorderPausesForReviewAndResumesWhenDismissed() async {
+        let activateCount = LockedValue(0)
+        let coordinator = AudioSessionCoordinator(
+            performActivate: { completion in
+                activateCount.withValue { $0 += 1 }
+                completion(true)
+            },
+            performDeactivate: { $0() }
+        )
+        let recorder = CameraRecorder(
+            audioSession: coordinator,
+            audioAuthorizationStatus: { .authorized },
+            hasAudioInput: { true }
+        )
+        XCTAssertFalse(recorder.isSessionPausedForReview)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("teleprompter-review-\(UUID().uuidString).mov")
+        recorder.fileOutput(AVCaptureMovieFileOutput(), didFinishRecordingTo: url, from: [], error: nil)
+        let finished = await until(timeout: 2) { recorder.finishedURL == url }
+        XCTAssertTrue(finished)
+        XCTAssertTrue(recorder.isSessionPausedForReview)
+
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(recorder.isSessionPausedForReview)
+        XCTAssertEqual(activateCount.value, 0)
+
+        recorder.finishedURL = nil
+        let resumed = await until(timeout: 2) { !recorder.isSessionPausedForReview }
+        XCTAssertTrue(resumed)
+
+        recorder.fileOutput(AVCaptureMovieFileOutput(), didFinishRecordingTo: url, from: [], error: nil)
+        let finishedAgain = await until(timeout: 2) { recorder.finishedURL == url }
+        XCTAssertTrue(finishedAgain)
+        XCTAssertTrue(recorder.isSessionPausedForReview)
+
+        recorder.startRecording()
+        let rejected = await until(timeout: 2) {
+            recorder.errorMessage == "The camera isn't ready." && !recorder.isRecording
+        }
+        XCTAssertTrue(rejected)
+        XCTAssertTrue(recorder.isSessionPausedForReview, "startRecording() clearing finishedURL must not spuriously trigger review resume.")
+        recorder.stop()
     }
 
     func testRecordingOnAFrontCameraProducesAPlayableFile() async throws {
@@ -449,5 +717,33 @@ final class FeatureTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(20))
         }
         return condition()
+    }
+}
+
+private final class LockedValue<Value> {
+    private let lock = NSLock()
+    private var storage: Value
+
+    init(_ value: Value) {
+        storage = value
+    }
+
+    var value: Value {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
+        set {
+            lock.lock()
+            storage = newValue
+            lock.unlock()
+        }
+    }
+
+    func withValue<T>(_ body: (inout Value) -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(&storage)
     }
 }
