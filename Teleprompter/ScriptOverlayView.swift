@@ -2,11 +2,19 @@ import UIKit
 
 final class ScriptOverlayView: UIView {
     var painter: ScriptPainter? {
-        didSet { setNeedsDisplay() }
+        didSet {
+            if painter !== oldValue {
+                setNeedsDisplay()
+            }
+        }
     }
 
     var scroll: CGFloat = 0 {
-        didSet { setNeedsDisplay() }
+        didSet {
+            if scroll != oldValue {
+                setNeedsDisplay()
+            }
+        }
     }
 
     override init(frame: CGRect) {
